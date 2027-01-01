@@ -2,6 +2,7 @@
 var state = FN.state;
 var screen = "overview";
 var overviewMonth = FN.monthKey(FN.todayISO());
+var analyticsMonth = FN.monthKey(FN.todayISO());
 var ui = { modal: null, tx: null, menu: null, catDraft: null, catReturnTx: false, pick: { sort: "freq", incomeFirst: true }, limitPeriod: "month", limitDraft: "", limitExpr: "", catId: null, catMonth: null, opsSearch: "", opsPeriod: "month", opsFrom: "", opsTo: "", goalDraft: null };
 
 var INFO = {
@@ -109,6 +110,7 @@ function renderModal() {
   if (m.type === "goal") { root.innerHTML = goalScreenHtml(); return; }
   if (m.type === "sub") { root.innerHTML = '<div class="modal-backdrop">' + subSheet(m) + '</div>'; return; }
   if (m.type === "opsrange") { root.innerHTML = '<div class="modal-backdrop">' + opsRangeSheet() + '</div>'; return; }
+  if (m.type === "anperiod") { root.innerHTML = '<div class="modal-backdrop">' + anPeriodSheet() + '</div>'; return; }
   var inner = "";
   if (m.type === "info") inner = infoSheet(m);
   else if (m.type === "confirm") inner = confirmSheet(m);
@@ -538,6 +540,30 @@ function budgetScreenHtml() {
   '</div>';
 }
 
+function anPeriodSheet() {
+  var nowYM = FN.monthKey(FN.todayISO());
+  var cur = analyticsMonth || nowYM;
+  var curY = Number(cur.slice(0, 4)), curM = Number(cur.slice(5, 7));
+  var nowY = Number(nowYM.slice(0, 4));
+  var y = (ui.anYear !== undefined && ui.anYear !== null) ? Number(ui.anYear) : curY;
+  var names = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+  var months = names.map(function (n, i) {
+    var m = i + 1;
+    var ym = y + "-" + FN.pad2(m);
+    var isFuture = ym > nowYM;
+    var active = y === curY && m === curM;
+    return '<button class="an-m' + (active ? " active" : "") + '"' + (isFuture ? ' disabled' : '') + ' data-action="an-pick" data-ym="' + ym + '">' + n + '</button>';
+  }).join("");
+  return '<div class="sheet an-period-sheet"><h2>Выбрать месяц</h2>' +
+    '<div class="an-years">' +
+      '<button class="round-btn sm" data-action="an-year" data-delta="-1" aria-label="Предыдущий год">‹</button>' +
+      '<span class="an-year-val">' + y + '</span>' +
+      '<button class="round-btn sm" data-action="an-year" data-delta="1" aria-label="Следующий год"' + (y >= nowY ? ' disabled' : '') + '>›</button>' +
+    '</div>' +
+    '<div class="an-months">' + months + '</div>' +
+    '<div class="sheet-actions"><button class="btn" data-action="an-now">Текущий месяц</button><button class="btn primary" data-action="close-modal">Закрыть</button></div></div>';
+}
+
 function opsRangeSheet() {
   var today = FN.todayISO();
   var from = ui.opsFrom || (FN.monthKey(today) + "-01");
@@ -622,7 +648,7 @@ var actions = {
   },
   "open-category": function (el) {
     ui.catId = el.dataset.id;
-    ui.catMonth = overviewMonth;
+    ui.catMonth = screen === "analytics" ? analyticsMonth : FN.monthKey(FN.todayISO());
     screen = "category";
     ui.menu = null;
     try { window.scrollTo(0, 0); } catch (e) {}
@@ -640,8 +666,36 @@ var actions = {
     if (ui.modal && ui.modal.type === "tx") renderModal(); else render();
   },
   "ov-month": function (el) {
-    overviewMonth = FN.addMonthsISO(overviewMonth + "-01", Number(el.dataset.delta) || 0).slice(0, 7);
+    var nowYM = FN.monthKey(FN.todayISO());
+    var next = FN.addMonthsISO(analyticsMonth + "-01", Number(el.dataset.delta) || 0).slice(0, 7);
+    if (next > nowYM) next = nowYM;
+    analyticsMonth = next;
     render();
+  },
+  "open-an-period": function () {
+    ui.anYear = Number(String(analyticsMonth || FN.monthKey(FN.todayISO())).slice(0, 4));
+    openModal({ type: "anperiod" });
+  },
+  "an-year": function (el) {
+    var nowY = Number(FN.monthKey(FN.todayISO()).slice(0, 4));
+    var cur = Number(ui.anYear) || nowY;
+    var next = cur + (Number(el.dataset.delta) || 0);
+    if (next > nowY) next = nowY;
+    if (next < 2000) next = 2000;
+    ui.anYear = next;
+    renderModal();
+  },
+  "an-pick": function (el) {
+    var ym = el.dataset.ym;
+    if (!ym) return;
+    analyticsMonth = ym;
+    ui.anYear = null;
+    closeModal();
+  },
+  "an-now": function () {
+    analyticsMonth = FN.monthKey(FN.todayISO());
+    ui.anYear = null;
+    closeModal();
   },
   "quick-add": function () { ui.tx = defaultTx(); ui.menu = null; openModal({ type: "tx" }); },
   "edit-tx": function (el) {

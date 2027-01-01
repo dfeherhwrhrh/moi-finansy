@@ -303,7 +303,7 @@ function viewOverview() {
 /* ---------- 2. Аналитика ---------- */
 
 function viewAnalytics() {
-  var ym = overviewMonth;
+  var ym = analyticsMonth;
   var totals = FN.monthTotals(ym);
   var incDaily = FN.dailySeries(ym, "income");
   var expDaily = FN.dailySeries(ym, "expense");
@@ -335,7 +335,10 @@ function viewAnalytics() {
       '<span class="cat-stat-chev">' + ICON.chev + '</span></button>';
   }
 
-  var body = '<div class="card an-top">' +
+  var body = '<button class="an-period" data-action="open-an-period">' + ICON.calendar +
+    '<span class="an-period-label">' + FN.esc(FN.monthLabel(ym)) + '</span>' +
+    '<span class="an-period-chev">' + ICON.chev + '</span></button>' +
+    '<div class="card an-top">' +
     '<div class="an-col"><div class="stat-label"><i class="cdot" style="background:var(--blue)"></i>Доход</div>' +
     '<div class="an-val">' + FN.esc(FN.money(totals.income)) + '</div>' +
     '<div class="an-cap">' + FN.esc(FN.money(FN.avgPerDay(ym, "income"))) + ' в день</div>' +
@@ -348,11 +351,11 @@ function viewAnalytics() {
 
   body += '<div class="sec-title">Распределение</div>';
   body += '<div class="sec-sub">Доход</div>';
-  if (!incomeCats.length) body += '<div class="hint" style="padding:2px 2px 6px">В этом месяце доходов нет.</div>';
+  if (!incomeCats.length) body += '<div class="hint" style="padding:2px 2px 6px">За этот месяц доходов нет.</div>';
   else body += '<div class="cat-grid">' + incomeCats.map(function (x) { return catCard(x, incTotal); }).join('') + '</div>';
 
   body += '<div class="sec-sub">Расходы</div>';
-  if (!expenseCats.length) body += '<div class="hint" style="padding:2px 2px 6px">В этом месяце расходов нет.</div>';
+  if (!expenseCats.length) body += '<div class="hint" style="padding:2px 2px 6px">За этот месяц расходов нет.</div>';
   else body += '<div class="cat-grid">' + expenseCats.map(function (x) { return catCard(x, expTotal); }).join('') + '</div>';
 
   var bottom = '<div class="ov-bottom">' +

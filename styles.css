@@ -647,3 +647,16 @@ main {
 .ops-range-btn .chev { margin-left: auto; color: var(--muted); display: inline-flex; align-items: center; }
 .ops-range-info { display: flex; align-items: center; gap: 10px; padding: 2px 4px 4px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .ops-range-info svg { color: var(--blue); flex: 0 0 auto; }
+
+/* ==== v8: выбор месяца и года в аналитике ==== */
+.an-period { display: flex; align-items: center; gap: 10px; width: 100%; background: var(--card); border: 0; border-radius: 16px; padding: 13px 14px; color: var(--text); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; text-align: left; }
+.an-period > svg:first-child { color: var(--blue); flex: 0 0 auto; }
+.an-period-label { flex: 1 1 auto; }
+.an-period-chev { color: var(--muted); display: inline-flex; align-items: center; }
+.an-years { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 2px 0 12px; }
+.an-year-val { min-width: 72px; text-align: center; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.an-years .round-btn[disabled] { opacity: 0.35; cursor: default; }
+.an-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.an-m { border: 0; background: var(--field); color: var(--text); border-radius: 12px; padding: 11px 4px; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.an-m.active { background: var(--blue); color: #fff; }
+.an-m[disabled] { opacity: 0.3; cursor: default; }
