@@ -388,7 +388,7 @@ function viewReports() {
       var eh = maxVal > 0 ? Math.max(2, Math.round(d.expense / maxVal * 100)) : 2;
       return '<div class="bar-col"><div class="bar-pair"><div class="bar inc" style="height:' + ih + '%"></div><div class="bar exp" style="height:' + eh + '%"></div></div><div class="m">' + FN.esc(FN.monthShort(d.ym)) + '</div></div>';
     }).join('') + '</div>' +
-    '<div class="bars-legend"><span><i style="background:var(--accent)"></i>Доходы</span><span><i style="background:var(--danger)"></i>Расходы</span></div></div>';
+    '<div class="bars-legend"><span><i style="background:var(--ok)"></i>Доходы</span><span><i style="background:var(--danger)"></i>Расходы</span></div></div>';
 
   return html + '</div>';
 }
