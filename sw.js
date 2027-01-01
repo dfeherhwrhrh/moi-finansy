@@ -1,5 +1,5 @@
-/* «Мои финансы» — offline service worker (app shell cache). */
-const CACHE = "moifinansy-web-v3";
+﻿/* «Мои финансы» — offline service worker (app shell cache). */
+const CACHE = "moifinansy-web-v4";
 const ASSETS = [
   "./",
   "./index.html",

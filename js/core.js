@@ -77,6 +77,15 @@
       });
       parsed.schemaVersion = 2;
     }
+    if ((Number(parsed.schemaVersion) || 1) < 3) {
+      var accSum = (parsed.accounts || []).reduce(function (s2, a) { return s2 + (Number(a.balance) || 0); }, 0);
+      if (parsed.settings && parsed.settings.initialBalance === undefined) parsed.settings.initialBalance = round2(accSum);
+      if (parsed.settings && parsed.settings.budgetLimit === undefined) parsed.settings.budgetLimit = 0;
+      if (parsed.settings && parsed.settings.budgetPeriod === undefined) parsed.settings.budgetPeriod = "month";
+      if (!Array.isArray(parsed.tags)) parsed.tags = [];
+      (parsed.transactions || []).forEach(function (t) { if (!Array.isArray(t.tags)) t.tags = []; });
+      parsed.schemaVersion = 3;
+    }
     (parsed.categories || []).forEach(function (c) {
       if (!Array.isArray(c.subs)) c.subs = [];
     });
@@ -85,14 +94,15 @@
 
   function defaultState() {
     return {
-      schemaVersion: 2,
-      accounts: [{ id: "acc-card", name: "Карта", type: "card", balance: 0, colorIndex: 0 }],
+      schemaVersion: 3,
+      accounts: [],
       categories: defaultCategories(),
       transactions: [],
       planned: [],
       limits: {},
       goals: [],
-      settings: { currency: "RUB", reserve: 0, salaryDay: 10, onboardingSeen: false }
+      tags: [],
+      settings: { currency: "RUB", reserve: 0, salaryDay: 10, onboardingSeen: false, initialBalance: 0, budgetLimit: 0, budgetPeriod: "month" }
     };
   }
 
@@ -107,6 +117,10 @@
         if (parsed.settings.currency === undefined) parsed.settings.currency = "RUB";
         if (parsed.settings.reserve === undefined) parsed.settings.reserve = 0;
         if (parsed.settings.salaryDay === undefined) parsed.settings.salaryDay = 10;
+        if (parsed.settings.initialBalance === undefined) parsed.settings.initialBalance = 0;
+        if (parsed.settings.budgetLimit === undefined) parsed.settings.budgetLimit = 0;
+        if (parsed.settings.budgetPeriod === undefined) parsed.settings.budgetPeriod = "month";
+        if (!Array.isArray(parsed.tags)) parsed.tags = [];
         return migrate(parsed);
       }
     } catch (e) { /* corrupted storage: start fresh */ }
@@ -288,8 +302,17 @@
     return null;
   }
 
+  function initialBalance() {
+    return round2(Number(state.settings && state.settings.initialBalance) || 0);
+  }
+
+  /* Balance = initial balance + all incomes − all expenses. */
   function totalBalance() {
-    return round2(state.accounts.reduce(function (s, a) { return s + (Number(a.balance) || 0); }, 0));
+    var sum = initialBalance();
+    (state.transactions || []).forEach(function (t) {
+      sum += t.kind === "income" ? (Number(t.amount) || 0) : -(Number(t.amount) || 0);
+    });
+    return round2(sum);
   }
 
   function transactionAmount(t) { return Number(t.amount) || 0; }
@@ -357,6 +380,131 @@
     };
   }
 
+  /* ---------- Period & analytics helpers ---------- */
+
+  function daysInMonthYM(ym) {
+    var p = String(ym).split("-");
+    return daysInMonth(Number(p[0]), Number(p[1]) - 1);
+  }
+
+  function dayOfMonth(iso) { return parseISODate(iso).getDate(); }
+
+  function timeHM(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+
+  function dailySeries(ym, kind) {
+    var n = daysInMonthYM(ym);
+    var arr = [];
+    for (var i = 0; i < n; i++) arr.push(0);
+    (state.transactions || []).forEach(function (t) {
+      if (monthKey(t.date) !== ym || t.kind !== kind) return;
+      var d = dayOfMonth(t.date);
+      if (d >= 1 && d <= n) arr[d - 1] = round2(arr[d - 1] + (Number(t.amount) || 0));
+    });
+    return arr;
+  }
+
+  function cumulative(series) {
+    var s = 0;
+    return series.map(function (v) { s = round2(s + v); return s; });
+  }
+
+  function spentOn(iso) {
+    return round2((state.transactions || []).reduce(function (s, t) {
+      return (t.kind === "expense" && t.date === iso) ? s + (Number(t.amount) || 0) : s;
+    }, 0));
+  }
+
+  function daysElapsed(ym, refISO) {
+    var today = refISO || todayISO();
+    var cur = monthKey(today);
+    if (ym < cur) return daysInMonthYM(ym);
+    if (ym > cur) return 0;
+    return dayOfMonth(today);
+  }
+
+  function avgPerDay(ym, kind) {
+    var t = monthTotals(ym);
+    var val = kind === "income" ? t.income : t.expense;
+    if (val <= 0) return 0;
+    return round2(val / Math.max(1, daysElapsed(ym)));
+  }
+
+  function topCategory(ym, kind) {
+    var map = {};
+    (state.transactions || []).forEach(function (t) {
+      if (t.kind !== kind || monthKey(t.date) !== ym) return;
+      map[t.categoryId] = (map[t.categoryId] || 0) + (Number(t.amount) || 0);
+    });
+    var best = null, bestAmt = 0;
+    for (var id in map) if (map[id] > bestAmt) { bestAmt = map[id]; best = id; }
+    var cat = best ? categoryById(best) : null;
+    return cat ? { category: cat, amount: round2(bestAmt) } : null;
+  }
+
+  /* Balance at the end of every day of the month (initial balance + operations up to that day). */
+  function balanceSeries(ym) {
+    var n = daysInMonthYM(ym);
+    var arr = [];
+    var before = initialBalance();
+    (state.transactions || []).forEach(function (t) {
+      var sign = t.kind === "income" ? 1 : -1;
+      if (monthKey(t.date) < ym) before += sign * (Number(t.amount) || 0);
+    });
+    var cur = before;
+    for (var d = 1; d <= n; d++) {
+      (state.transactions || []).forEach(function (t) {
+        if (t.date === ym + "-" + pad2(d)) cur += (t.kind === "income" ? 1 : -1) * (Number(t.amount) || 0);
+      });
+      arr.push(round2(cur));
+    }
+    return arr;
+  }
+
+  /* Forecast of month expenses by the average daily pace. */
+  function forecastExpense(ym, refISO) {
+    var t = monthTotals(ym).expense;
+    if (ym !== monthKey(refISO || todayISO())) return round2(t);
+    var el = Math.max(1, daysElapsed(ym, refISO));
+    return round2(Math.max(t, t / el * daysInMonthYM(ym)));
+  }
+
+  /* Budget: limit, spent in the active period (month or week), spent today, daily allowance. */
+  function budgetInfo(refISO) {
+    var today = refISO || todayISO();
+    var limit = Math.max(0, Number(state.settings.budgetLimit) || 0);
+    var period = state.settings.budgetPeriod === "week" ? "week" : "month";
+    var td = parseISODate(today);
+    var start, end;
+    if (period === "week") {
+      var dow = (td.getDay() + 6) % 7;
+      var s = new Date(td.getFullYear(), td.getMonth(), td.getDate() - dow);
+      var e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+      start = isoFromDate(s);
+      end = isoFromDate(e);
+    } else {
+      var p = today.split("-");
+      start = p[0] + "-" + p[1] + "-01";
+      end = p[0] + "-" + p[1] + "-" + pad2(daysInMonth(Number(p[0]), Number(p[1]) - 1));
+    }
+    var spentPeriod = 0;
+    (state.transactions || []).forEach(function (t) {
+      if (t.kind === "expense" && t.date >= start && t.date <= end) spentPeriod += (Number(t.amount) || 0);
+    });
+    spentPeriod = round2(spentPeriod);
+    var daysLeft = Math.max(1, daysUntil(end, td) + 1);
+    var remaining = limit > 0 ? round2(limit - spentPeriod) : 0;
+    var perDay = limit > 0 ? round2(Math.max(0, remaining) / daysLeft) : 0;
+    return {
+      limit: limit, period: period, start: start, end: end,
+      spentPeriod: spentPeriod, spentToday: spentOn(today),
+      remaining: remaining, daysLeft: daysLeft, perDay: perDay
+    };
+  }
+
   window.FN = {
     STORAGE_KEY: STORAGE_KEY, CURRENCIES: CURRENCIES, PALETTE: PALETTE,
     ACCOUNT_TYPES: ACCOUNT_TYPES, EMOJI_SET: EMOJI_SET, MONTH_NAMES: MONTH_NAMES,
@@ -366,8 +514,11 @@
     isoFromDate: isoFromDate, parseISODate: parseISODate, todayISO: todayISO, addMonthsISO: addMonthsISO,
     daysUntil: daysUntil, monthKey: monthKey, monthLabel: monthLabel, monthShort: monthShort,
     dateShort: dateShort, dateHuman: dateHuman,
-    categoryById: categoryById, accountById: accountById, totalBalance: totalBalance,
+    categoryById: categoryById, accountById: accountById, totalBalance: totalBalance, initialBalance: initialBalance,
     monthTotals: monthTotals, spentByCategory: spentByCategory, nextIncomeISO: nextIncomeISO,
-    upcomingPlanned: upcomingPlanned, freeSummary: freeSummary, pad2: pad2
+    upcomingPlanned: upcomingPlanned, freeSummary: freeSummary, pad2: pad2,
+    daysInMonthYM: daysInMonthYM, timeHM: timeHM, dailySeries: dailySeries, cumulative: cumulative,
+    spentOn: spentOn, daysElapsed: daysElapsed, avgPerDay: avgPerDay, topCategory: topCategory,
+    balanceSeries: balanceSeries, forecastExpense: forecastExpense, budgetInfo: budgetInfo
   };
 })();
