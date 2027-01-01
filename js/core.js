@@ -1,0 +1,313 @@
+/* «Мои финансы» — core: state, storage, formatting, calculator and finance calculations. */
+(function () {
+  "use strict";
+
+  var STORAGE_KEY = "moifinansy-web-v1";
+  var CURRENCIES = [
+    ["RUB", "Российский рубль"], ["USD", "Доллар США"], ["EUR", "Евро"],
+    ["KZT", "Тенге"], ["BYN", "Белорусский рубль"], ["GBP", "Фунт стерлингов"]
+  ];
+  var PALETTE = ["#10b981", "#0ea5a4", "#38bdf8", "#6366f1", "#a855f7", "#f43f5e", "#f59e0b", "#64748b"];
+  var ACCOUNT_TYPES = {
+    card: { title: "Карта", icon: "card" },
+    cash: { title: "Наличные", icon: "cash" },
+    savings: { title: "Накопления", icon: "savings" },
+    other: { title: "Другое", icon: "other" }
+  };
+  var EMOJI_SET = ["🛒", "🍽", "🚌", "🏠", "📱", "💊", "🛍", "🎬", "🎁", "📦", "💼", "💵", "💰", "☕", "⛽", "👕", "🎓", "✈️", "🏋️", "🐾", "🧾", "📚", "🎮", "🧸"];
+
+  function defaultCategories() {
+    return [
+      { id: "c-food", name: "Продукты", kind: "expense", icon: "🛒", colorIndex: 0 },
+      { id: "c-cafe", name: "Кафе и рестораны", kind: "expense", icon: "🍽", colorIndex: 1 },
+      { id: "c-transport", name: "Транспорт", kind: "expense", icon: "🚌", colorIndex: 2 },
+      { id: "c-home", name: "Жильё", kind: "expense", icon: "🏠", colorIndex: 3 },
+      { id: "c-comm", name: "Связь и интернет", kind: "expense", icon: "📱", colorIndex: 4 },
+      { id: "c-health", name: "Здоровье", kind: "expense", icon: "💊", colorIndex: 5 },
+      { id: "c-shopping", name: "Покупки", kind: "expense", icon: "🛍", colorIndex: 6 },
+      { id: "c-fun", name: "Развлечения", kind: "expense", icon: "🎬", colorIndex: 7 },
+      { id: "c-gifts", name: "Подарки", kind: "expense", icon: "🎁", colorIndex: 1 },
+      { id: "c-other", name: "Прочее", kind: "expense", icon: "📦", colorIndex: 4 },
+      { id: "i-salary", name: "Зарплата", kind: "income", icon: "💼", colorIndex: 0 },
+      { id: "i-advance", name: "Аванс", kind: "income", icon: "💵", colorIndex: 3 },
+      { id: "i-gift", name: "Подарок", kind: "income", icon: "🎁", colorIndex: 5 },
+      { id: "i-other", name: "Прочее", kind: "income", icon: "💰", colorIndex: 1 }
+    ];
+  }
+
+  function defaultState() {
+    return {
+      accounts: [{ id: "acc-card", name: "Карта", type: "card", balance: 0, colorIndex: 0 }],
+      categories: defaultCategories(),
+      transactions: [],
+      planned: [],
+      limits: {},
+      goals: [],
+      settings: { currency: "RUB", reserve: 0, salaryDay: 10, onboardingSeen: false }
+    };
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        var base = defaultState();
+        for (var k in base) if (parsed[k] === undefined) parsed[k] = base[k];
+        if (!parsed.settings) parsed.settings = base.settings;
+        if (parsed.settings.currency === undefined) parsed.settings.currency = "RUB";
+        if (parsed.settings.reserve === undefined) parsed.settings.reserve = 0;
+        if (parsed.settings.salaryDay === undefined) parsed.settings.salaryDay = 10;
+        return parsed;
+      }
+    } catch (e) { /* corrupted storage: start fresh */ }
+    return defaultState();
+  }
+
+  function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function round2(v) { return Math.round((Number(v) + Number.EPSILON) * 100) / 100; }
+
+  function money(v, currency) {
+    var code = currency || (state.settings && state.settings.currency) || "RUB";
+    try {
+      return new Intl.NumberFormat("ru-RU", { style: "currency", currency: code, maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(round2(v || 0));
+    } catch (e) { return round2(v || 0) + " " + code; }
+  }
+
+  function pct(v) {
+    var r = Math.round((Number(v) || 0) * 10) / 10;
+    return Math.abs(r - Math.round(r)) < 0.0001 ? String(Math.round(r)) : r.toFixed(1).replace(".", ",");
+  }
+
+  function parseAmount(str) {
+    if (str === null || str === undefined) return null;
+    var s = String(str).replace(/[\s\u00A0\u202F]/g, "").replace(/,/g, ".").replace(/₽/g, "");
+    if (s === "") return null;
+    var n = Number(s);
+    return isFinite(n) ? n : null;
+  }
+
+  /* Mini calculator for the amount field: supports + − * / and parentheses, comma decimals. */
+  function calc(expr) {
+    var s = String(expr === null || expr === undefined ? "" : expr).replace(/,/g, ".").replace(/\s+/g, "");
+    if (!s) return null;
+    if (!/^[0-9+\-*/().]+$/.test(s)) return null;
+    var i = 0;
+    function peek() { return s[i]; }
+    function num() {
+      var st = i;
+      while (i < s.length && /[0-9.]/.test(s[i])) i++;
+      if (st === i) return null;
+      var v = parseFloat(s.slice(st, i));
+      return isNaN(v) ? null : v;
+    }
+    function factor() {
+      if (peek() === "-") { i++; var f = factor(); return f === null ? null : -f; }
+      if (peek() === "+") { i++; return factor(); }
+      if (peek() === "(") { i++; var e = exprRule(); if (e === null || peek() !== ")") return null; i++; return e; }
+      return num();
+    }
+    function term() {
+      var v = factor();
+      if (v === null) return null;
+      while (peek() === "*" || peek() === "/") {
+        var op = s[i++]; var r = factor();
+        if (r === null) return null;
+        v = op === "*" ? v * r : v / r;
+      }
+      return v;
+    }
+    function exprRule() {
+      var v = term();
+      if (v === null) return null;
+      while (peek() === "+" || peek() === "-") {
+        var op = s[i++]; var r = term();
+        if (r === null) return null;
+        v = op === "+" ? v + r : v - r;
+      }
+      return v;
+    }
+    var out = exprRule();
+    if (out === null || i !== s.length || !isFinite(out)) return null;
+    return round2(out);
+  }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  }
+
+  function colorFor(index) {
+    var i = ((Number(index) || 0) % PALETTE.length + PALETTE.length) % PALETTE.length;
+    return PALETTE[i];
+  }
+
+  /* ---------- Dates ---------- */
+
+  function pad2(n) { return String(n).padStart(2, "0"); }
+
+  function isoFromDate(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+
+  function parseISODate(s) {
+    var p = String(s || "").split("-");
+    var d = new Date(Number(p[0]) || 1970, (Number(p[1]) || 1) - 1, Number(p[2]) || 1);
+    return isNaN(d.getTime()) ? new Date() : d;
+  }
+
+  function todayISO(ref) { return isoFromDate(ref || new Date()); }
+
+  function daysInMonth(year, monthIndex0) { return new Date(year, monthIndex0 + 1, 0).getDate(); }
+
+  function addMonthsISO(iso, n) {
+    var d = parseISODate(iso);
+    var day = d.getDate();
+    var target = new Date(d.getFullYear(), d.getMonth() + n, 1);
+    var last = daysInMonth(target.getFullYear(), target.getMonth());
+    return isoFromDate(new Date(target.getFullYear(), target.getMonth(), Math.min(day, last)));
+  }
+
+  function daysUntil(iso, ref) {
+    var a = parseISODate(iso);
+    var r = ref ? new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()) : (function () { var n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); })();
+    var t = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+    var b = Date.UTC(r.getFullYear(), r.getMonth(), r.getDate());
+    return Math.round((t - b) / 86400000);
+  }
+
+  function monthKey(iso) { return String(iso || "").slice(0, 7); }
+
+  var MONTH_NAMES = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+  var MONTH_SHORT = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+  function monthLabel(ym) {
+    var p = String(ym || "").split("-");
+    var m = Number(p[1]) - 1;
+    return (MONTH_NAMES[m] || "") + " " + (p[0] || "");
+  }
+
+  function monthShort(ym) {
+    var p = String(ym || "").split("-");
+    return (MONTH_SHORT[Number(p[1]) - 1] || "") + " " + String(p[0] || "").slice(2);
+  }
+
+  function dateShort(iso) {
+    var d = parseISODate(iso);
+    return pad2(d.getDate()) + "." + pad2(d.getMonth() + 1) + "." + d.getFullYear();
+  }
+
+  function dateHuman(iso) {
+    var d = parseISODate(iso);
+    var diff = daysUntil(iso);
+    if (diff === 0) return "Сегодня";
+    if (diff === 1) return "Завтра";
+    if (diff === -1) return "Вчера";
+    var months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+    return d.getDate() + " " + months[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : "");
+  }
+
+  /* ---------- Finance calculations ---------- */
+
+  function categoryById(id) {
+    for (var i = 0; i < state.categories.length; i++) if (state.categories[i].id === id) return state.categories[i];
+    return null;
+  }
+
+  function accountById(id) {
+    for (var i = 0; i < state.accounts.length; i++) if (state.accounts[i].id === id) return state.accounts[i];
+    return null;
+  }
+
+  function totalBalance() {
+    return round2(state.accounts.reduce(function (s, a) { return s + (Number(a.balance) || 0); }, 0));
+  }
+
+  function transactionAmount(t) { return Number(t.amount) || 0; }
+
+  function monthTotals(ym) {
+    var income = 0, expense = 0;
+    (state.transactions || []).forEach(function (t) {
+      if (monthKey(t.date) !== ym) return;
+      if (t.kind === "income") income += transactionAmount(t); else expense += transactionAmount(t);
+    });
+    return { income: round2(income), expense: round2(expense) };
+  }
+
+  function spentByCategory(ym) {
+    var map = {};
+    (state.transactions || []).forEach(function (t) {
+      if (t.kind !== "expense" || monthKey(t.date) !== ym) return;
+      map[t.categoryId] = round2((map[t.categoryId] || 0) + transactionAmount(t));
+    });
+    return map;
+  }
+
+  /* Next payday: the next date with settings.salaryDay (1..28 is safe) today or later. */
+  function nextIncomeISO(ref) {
+    var r = ref || new Date();
+    var day = Math.min(28, Math.max(1, Number(state.settings.salaryDay) || 1));
+    var today = new Date(r.getFullYear(), r.getMonth(), r.getDate());
+    var cand = new Date(today.getFullYear(), today.getMonth(), Math.min(day, daysInMonth(today.getFullYear(), today.getMonth())));
+    if (cand < today) {
+      var next = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+      cand = new Date(next.getFullYear(), next.getMonth(), Math.min(day, daysInMonth(next.getFullYear(), next.getMonth())));
+    }
+    return isoFromDate(cand);
+  }
+
+  /* Planned payments that must be paid before (or on) the next income date. */
+  function upcomingPlanned(untilISO, refISO) {
+    var today = refISO || todayISO();
+    var list = (state.planned || []).filter(function (p) {
+      return p.nextDate <= untilISO;
+    }).map(function (p) {
+      return { p: p, overdue: p.nextDate < today };
+    });
+    list.sort(function (a, b) { return a.p.nextDate < b.p.nextDate ? -1 : (a.p.nextDate > b.p.nextDate ? 1 : 0); });
+    return list;
+  }
+
+  /* The "free money today" summary:
+     free = balances − reserve − planned payments until next income;
+     daily = free / max(1, days until next income). */
+  function freeSummary(refISO) {
+    var today = refISO || todayISO();
+    var nextIncome = nextIncomeISO(parseISODate(today));
+    var days = Math.max(1, daysUntil(nextIncome, parseISODate(today)));
+    var total = totalBalance();
+    var reserve = Math.max(0, Number(state.settings.reserve) || 0);
+    var upcoming = upcomingPlanned(nextIncome, today);
+    var plannedSum = round2(upcoming.reduce(function (s, x) { return s + (Number(x.p.amount) || 0); }, 0));
+    var free = round2(total - reserve - plannedSum);
+    var daily = free > 0 ? round2(free / days) : 0;
+    return {
+      total: total, reserve: reserve, planned: plannedSum, free: free,
+      shortfall: free < 0 ? round2(-free) : 0,
+      nextIncome: nextIncome, days: days, daily: daily, upcoming: upcoming
+    };
+  }
+
+  window.FN = {
+    STORAGE_KEY: STORAGE_KEY, CURRENCIES: CURRENCIES, PALETTE: PALETTE,
+    ACCOUNT_TYPES: ACCOUNT_TYPES, EMOJI_SET: EMOJI_SET, MONTH_NAMES: MONTH_NAMES,
+    state: loadState(), saveState: saveState, uid: uid, round2: round2, money: money, pct: pct,
+    parseAmount: parseAmount, calc: calc, esc: esc, plural: plural, colorFor: colorFor,
+    isoFromDate: isoFromDate, parseISODate: parseISODate, todayISO: todayISO, addMonthsISO: addMonthsISO,
+    daysUntil: daysUntil, monthKey: monthKey, monthLabel: monthLabel, monthShort: monthShort,
+    dateShort: dateShort, dateHuman: dateHuman,
+    categoryById: categoryById, accountById: accountById, totalBalance: totalBalance,
+    monthTotals: monthTotals, spentByCategory: spentByCategory, nextIncomeISO: nextIncomeISO,
+    upcomingPlanned: upcomingPlanned, freeSummary: freeSummary, pad2: pad2
+  };
+})();
