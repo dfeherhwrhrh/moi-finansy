@@ -630,3 +630,12 @@ main {
 .stat-title + .stat-val { margin-top: 8px; }
 .fab { left: auto; right: 16px; transform: none; }
 .ov-bottom .fab { right: 16px; }
+
+/* ==== v6: детали под эталон + добавление подкатегории ==== */
+.sub-chip.add { background: rgba(10, 132, 255, 0.16); color: var(--blue); }
+.ops-head .h2 { font-size: 26px; letter-spacing: -0.3px; }
+.ops-head .cap { font-size: 15px; margin-top: 3px; }
+.ops-head .pill-btn { font-size: 16px; padding: 8px 16px; }
+.ops-list .op-row + .op-row { border-top: 0; background: linear-gradient(var(--sep), var(--sep)) no-repeat 54px 0 / calc(100% - 54px) 0.5px; }
+.list-card .op-row + .op-row { border-top: 0; background: linear-gradient(var(--sep), var(--sep)) no-repeat 68px 0 / calc(100% - 68px) 0.5px; }
+.stat-card .spark { height: 46px; }

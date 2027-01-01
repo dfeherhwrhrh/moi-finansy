@@ -1,12 +1,13 @@
 ﻿/* «Мои финансы» — offline service worker (app shell cache). */
-const CACHE = "moifinansy-web-v5";
+const VERSION = "6";
+const CACHE = "moifinansy-web-v" + VERSION;
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./js/core.js",
-  "./js/views.js",
-  "./js/app.js",
+  "./styles.css?v=" + VERSION,
+  "./js/core.js?v=" + VERSION,
+  "./js/views.js?v=" + VERSION,
+  "./js/app.js?v=" + VERSION,
   "./manifest.webmanifest",
   "./icon-180.png",
   "./icon-192.png",
@@ -15,7 +16,13 @@ const ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then((cache) => Promise.all(ASSETS.map((url) =>
+        fetch(new Request(url, { cache: "reload" }))
+          .then((res) => { if (res && res.ok) return cache.put(url, res); })
+          .catch(() => {})
+      )))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -30,16 +37,28 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const isNavigation = event.request.mode === "navigate";
+  if (isNavigation) {
+    event.respondWith(
+      fetch(event.request, { cache: "reload" })
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put("./index.html", copy)).catch(() => {});
+          return response;
+        })
+        .catch(() => caches.match("./index.html"))
+    );
+    return;
+  }
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
-      if (cached && !isNavigation) return cached;
+      if (cached) return cached;
       return fetch(event.request)
         .then((response) => {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
           return response;
         })
-        .catch(() => cached || caches.match("./index.html"));
+        .catch(() => caches.match("./index.html"));
     })
   );
 });

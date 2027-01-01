@@ -84,6 +84,10 @@ function openModal(m) {
     var el = document.getElementById("goal-name");
     if (el) { try { el.focus(); } catch (e) {} }
   }
+  if (m && m.type === "sub") {
+    var elSub = document.getElementById("sub-name");
+    if (elSub) { try { elSub.focus(); } catch (e) {} }
+  }
 }
 function closeModal() { ui.modal = null; ui.menu = null; render(); }
 
@@ -103,6 +107,7 @@ function renderModal() {
   }
   if (m.type === "budget") { root.innerHTML = budgetScreenHtml(); return; }
   if (m.type === "goal") { root.innerHTML = goalScreenHtml(); return; }
+  if (m.type === "sub") { root.innerHTML = '<div class="modal-backdrop">' + subSheet(m) + '</div>'; return; }
   var inner = "";
   if (m.type === "info") inner = infoSheet(m);
   else if (m.type === "confirm") inner = confirmSheet(m);
@@ -230,14 +235,15 @@ function pickListHtml() {
     var chips = subs.map(function (s) {
       var active = ui.tx.categoryId === c.id && ui.tx.subcategory === s;
       return '<button class="sub-chip' + (active ? " active" : "") + '" data-action="pick-cat" data-id="' + c.id + '" data-sub="' + FN.esc(s) + '">' + FN.esc(s) + '</button>';
-    }).join("");
+    }).join("") +
+      '<button class="sub-chip add" data-action="open-sub-new" data-id="' + c.id + '" aria-label="Добавить подкатегорию">＋ Подкатегория</button>';
     return '<div class="cat-card' + (selected ? " selected" : "") + '">' +
       '<button class="cat-main" data-action="pick-cat" data-id="' + c.id + '" data-sub="">' +
         '<span class="cat-ic">' + c.icon + '</span>' +
         '<span class="grow"><span class="cat-name">' + FN.esc(c.name) + '</span><span class="cat-sub">' + (subs.length ? "Подкатегории: " + subs.length : "Без подкатегорий") + '</span></span>' +
         '<span class="pick-pill ' + c.kind + '">Выбрать</span>' +
       '</button>' +
-      (subs.length ? '<div class="sub-row"><span class="sub-arrow">↳</span><div class="sub-chips">' + chips + '</div></div>' : '') +
+      '<div class="sub-row"><span class="sub-arrow">↳</span><div class="sub-chips">' + chips + '</div></div>' +
     '</div>';
   }
   function build(kind) {
@@ -531,6 +537,15 @@ function budgetScreenHtml() {
   '</div>';
 }
 
+function subSheet(m) {
+  var c = FN.categoryById(m.catId);
+  return '<div class="sheet"><h2>Новая подкатегория</h2>' +
+    (c ? '<div class="hint" style="margin:-4px 0 10px">' + FN.esc(c.icon + " " + c.name) + '</div>' : '') +
+    '<div class="field"><label for="sub-name">Название</label><input id="sub-name" class="input" autocomplete="off" placeholder="Например, «Кафе»"></div>' +
+    '<div class="modal-error" id="modal-error"></div>' +
+    '<div class="sheet-actions"><button class="btn" data-action="close-sub">Отмена</button><button class="btn primary" data-action="save-sub">Добавить</button></div></div>';
+}
+
 function tagSheet() {
   return '<div class="sheet"><h2>Новый тег</h2>' +
     '<div class="field"><label for="tag-name">Название</label><input id="tag-name" class="input" autocomplete="off" placeholder="Например, «Отпуск»"></div>' +
@@ -658,6 +673,40 @@ var actions = {
     } else {
       closeModal();
     }
+  },
+  "open-sub-new": function (el) {
+    if (!ui.tx) return;
+    ui.menu = null;
+    openModal({ type: "sub", catId: el.dataset.id });
+  },
+  "close-sub": function () {
+    if (!ui.tx) { closeModal(); return; }
+    ui.modal = { type: "tx" };
+    ui.tx.screen = "category";
+    renderModal();
+  },
+  "save-sub": function () {
+    var m = ui.modal;
+    if (!m || m.type !== "sub") return;
+    var c = FN.categoryById(m.catId);
+    if (!c) { actions["close-sub"](); return; }
+    var el = document.getElementById("sub-name");
+    var name = (el ? el.value : "").trim().slice(0, 40);
+    if (!name) return modalError("Введите название подкатегории");
+    c.subs = Array.isArray(c.subs) ? c.subs : [];
+    var dup = c.subs.some(function (s) { return String(s).toLowerCase() === name.toLowerCase(); });
+    if (dup) return modalError("Такая подкатегория уже есть");
+    c.subs.push(name);
+    if (ui.tx) {
+      ui.tx.categoryId = c.id;
+      ui.tx.subcategory = name;
+      ui.tx.screen = "amount";
+      ui.tx.error = "";
+      ui.menu = null;
+    }
+    FN.saveState();
+    ui.modal = { type: "tx" };
+    renderModal();
   },
   "cat-emoji": function (el) {
     if (!ui.catDraft) return;
@@ -886,6 +935,7 @@ var actions = {
 document.addEventListener("click", function (ev) {
   var t = ev.target;
   if (t && t.classList && t.classList.contains("modal-backdrop")) {
+    if (ui.modal && ui.modal.type === "sub") { actions["close-sub"](); return; }
     if (ui.modal) closeModal();
     return;
   }
@@ -959,7 +1009,11 @@ document.addEventListener("change", function (ev) {
 function init() {
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
     window.addEventListener("load", function () {
-      try { navigator.serviceWorker.register("./sw.js").catch(function () {}); } catch (e) {}
+      try {
+        navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then(function (reg) {
+          try { reg.update(); } catch (e) {}
+        }).catch(function () {});
+      } catch (e) {}
     });
   }
   render();

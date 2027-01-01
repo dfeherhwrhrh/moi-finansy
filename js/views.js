@@ -311,12 +311,13 @@ function viewAnalytics() {
   var expCum = FN.cumulative(expDaily);
 
   var incSpent = FN.spentByCategory(ym, "income");
+  var expSpent = FN.spentByCategory(ym, "expense");
   var incomeCats = state.categories.filter(function (c) { return c.kind === "income"; })
     .map(function (c) { return { c: c, amount: incSpent[c.id] || 0 }; })
     .filter(function (x) { return x.amount > 0; })
     .sort(function (a, b) { return b.amount - a.amount; });
   var expenseCats = state.categories.filter(function (c) { return c.kind === "expense"; })
-    .map(function (c) { return { c: c, amount: incSpent[c.id] || 0 }; })
+    .map(function (c) { return { c: c, amount: expSpent[c.id] || 0 }; })
     .filter(function (x) { return x.amount > 0; })
     .sort(function (a, b) { return b.amount - a.amount; });
   var incTotal = FN.round2(incomeCats.reduce(function (s, x) { return s + x.amount; }, 0));
