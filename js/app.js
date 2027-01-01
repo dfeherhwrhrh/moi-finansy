@@ -2,7 +2,7 @@
 var state = FN.state;
 var screen = "overview";
 var overviewMonth = FN.monthKey(FN.todayISO());
-var ui = { modal: null, tx: null, menu: null, catDraft: null, catReturnTx: false, pick: { sort: "freq", incomeFirst: true }, limitPeriod: "month", limitDraft: "" };
+var ui = { modal: null, tx: null, menu: null, catDraft: null, catReturnTx: false, pick: { sort: "freq", incomeFirst: true }, limitPeriod: "month", limitDraft: "", limitExpr: "", catId: null, catMonth: null, opsSearch: "", goalDraft: null };
 
 var INFO = {
   space: { title: "Личное", text: "Пространство «Личное» — ваш личный бюджет: операции, баланс, лимит трат и аналитика. Всё хранится только на этом устройстве." },
@@ -31,6 +31,8 @@ function limitDisplay(v) {
 
 function currentView() {
   if (screen === "analytics") return viewAnalytics();
+  if (screen === "category") return viewCategory();
+  if (screen === "catops") return viewCategoryOps();
   if (screen === "balance") return viewBalance();
   if (screen === "budget") return viewBudget();
   if (screen === "operations") return viewOperations();
@@ -75,7 +77,14 @@ function pickMenuHtml() {
     '</div>';
 }
 
-function openModal(m) { ui.modal = m; renderModal(); }
+function openModal(m) {
+  ui.modal = m;
+  renderModal();
+  if (m && m.type === "goal") {
+    var el = document.getElementById("goal-name");
+    if (el) { try { el.focus(); } catch (e) {} }
+  }
+}
 function closeModal() { ui.modal = null; ui.menu = null; render(); }
 
 function modalError(msg) {
@@ -92,11 +101,14 @@ function renderModal() {
     root.innerHTML = txScreenHtml() + (ui.menu === "pick" ? pickMenuHtml() : "");
     return;
   }
+  if (m.type === "budget") { root.innerHTML = budgetScreenHtml(); return; }
+  if (m.type === "goal") { root.innerHTML = goalScreenHtml(); return; }
   var inner = "";
   if (m.type === "info") inner = infoSheet(m);
   else if (m.type === "confirm") inner = confirmSheet(m);
   else if (m.type === "initial") inner = initialSheet();
   else if (m.type === "limit") inner = limitSheet();
+  else if (m.type === "goal-edit") inner = goalEditSheet(m);
   else if (m.type === "categories") inner = categoriesSheet();
   else if (m.type === "tag") inner = tagSheet();
   else if (m.type === "backup") inner = backupSheet();
@@ -422,6 +434,103 @@ function limitSheet() {
     '<div class="sheet-actions"><button class="btn" data-action="close-modal">Отмена</button><button class="btn primary" data-action="save-limit">Сохранить</button></div></div>';
 }
 
+function goalEmoji(name) {
+  var n = String(name || "").toLowerCase();
+  if (/отпуск|путеше|поезд|море|отдых/.test(n)) return "💼";
+  if (/ремонт|дом|квартир/.test(n)) return "🏠";
+  if (/авто|машин/.test(n)) return "🚗";
+  if (/техник|телефон|ноут|комп/.test(n)) return "💻";
+  if (/подар|праздник/.test(n)) return "🎁";
+  if (/образован|учёб|учеб|курс/.test(n)) return "🎓";
+  if (/здоров|лечен|стомат/.test(n)) return "💊";
+  return "💰";
+}
+
+function goalScreenHtml() {
+  var name = (ui.goalDraft && ui.goalDraft.name) || "";
+  var iconHtml = name.trim() ? goalEmoji(name) : ICON.banknote;
+  return '<div class="op-screen goal-screen">' +
+    '<div class="op-head">' +
+      '<button class="round-btn" data-action="close-modal" aria-label="Закрыть">' + ICON.x + '</button>' +
+      '<div class="op-title"><h2>Новое накопление</h2></div>' +
+      '<span style="width:44px;flex:0 0 auto"></span>' +
+    '</div>' +
+    '<div class="goal-body">' +
+      '<div class="goal-big">' + iconHtml + '</div>' +
+      '<input id="goal-name" class="goal-name" autocomplete="off" placeholder="Название" value="' + FN.esc(name) + '">' +
+      '<div class="goal-hint">Например, <span>копилка</span> или <span>отпуск</span><br>Можно настроить валюту, пополнение и цель</div>' +
+    '</div>' +
+    '<div class="goal-tools">' +
+      '<span class="goal-cur">' + FN.esc((state.settings && state.settings.currency) || "RUB") + '</span>' +
+      '<span class="tool-btn" aria-hidden="true">' + ICON.repeatSvg + '</span>' +
+      '<span class="tool-btn" aria-hidden="true">' + ICON.target + '</span>' +
+      '<button class="tool-done" data-action="save-goal">Готово</button>' +
+    '</div>' +
+  '</div>';
+}
+
+function goalEditSheet(m) {
+  var g = findById(state.goals || [], m.id);
+  if (!g) return "";
+  return '<div class="sheet"><h2>' + FN.esc(g.name) + '</h2>' +
+    '<div class="field"><label for="goal-edit-amount">Накоплено</label><input id="goal-edit-amount" class="input amount-input" inputmode="decimal" autocomplete="off" placeholder="0" value="' + (Number(g.amount) ? limitDisplay(g.amount) : "") + '"></div>' +
+    '<div class="hint">Сумма отложена из свободных средств.</div>' +
+    '<div class="modal-error" id="modal-error"></div>' +
+    '<div class="sheet-actions"><button class="btn danger" data-action="ask-delete-goal">Удалить</button><button class="btn primary" data-action="save-goal-edit">Сохранить</button></div></div>';
+}
+
+function budgetScreenHtml() {
+  var d = ui.limitExpr || "";
+  var amountText = opAmountText(d) || "0";
+  var symbol = FN.currencySymbol();
+  var period = ui.limitPeriod === "week" ? "week" : "month";
+  var today = FN.todayISO();
+  var td = FN.parseISODate(today);
+  var start, end;
+  if (period === "week") {
+    var dow = (td.getDay() + 6) % 7;
+    var s = new Date(td.getFullYear(), td.getMonth(), td.getDate() - dow);
+    var e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+    start = FN.isoFromDate(s); end = FN.isoFromDate(e);
+  } else {
+    var p = today.split("-");
+    start = p[0] + "-" + p[1] + "-01";
+    end = p[0] + "-" + p[1] + "-" + FN.pad2(FN.daysInMonthYM(FN.monthKey(today)));
+  }
+  var ms1 = FN.monthShort(FN.monthKey(start)).split(" ")[0];
+  var range = period === "week" ? (FN.parseISODate(start).getDate() + " " + ms1 + " – " + FN.parseISODate(end).getDate() + " " + ms1) : (FN.parseISODate(start).getDate() + " " + ms1 + " – " + FN.parseISODate(end).getDate() + " " + ms1);
+  var keys = [["1", "1"], ["2", "2"], ["3", "3"], ["+", "+"], ["4", "4"], ["5", "5"], ["6", "6"], ["-", "−"], ["7", "7"], ["8", "8"], ["9", "9"], ["*", "×"], [".", "."], ["0", "0"], ["back", "⌫"], ["/", "÷"]];
+  var keypad = keys.map(function (k) {
+    var isOp = "+−×÷".indexOf(k[1]) !== -1;
+    var cls = "kp" + (isOp ? " op" : "") + (k[0] === "back" ? " back" : "");
+    var label = k[0] === "back" ? ICON.backspace : k[1];
+    var aria = k[0] === "back" ? "Стереть" : k[1];
+    return '<button class="' + cls + '" data-action="bkp" data-key="' + k[0] + '" aria-label="' + aria + '">' + label + '</button>';
+  }).join("");
+  return '<div class="op-screen budget-screen">' +
+    '<div class="op-head">' +
+      '<button class="round-btn" data-action="close-modal" aria-label="Закрыть">' + ICON.x + '</button>' +
+      '<div class="op-title"><h2>Настроить бюджет</h2><div class="page-sub" style="color:var(--muted)">' + FN.esc(range) + '</div></div>' +
+      '<span style="width:44px;flex:0 0 auto"></span>' +
+    '</div>' +
+    '<div class="op-amount-wrap">' +
+      '<div class="bud-label">Лимит на ' + (period === "week" ? "неделю" : "месяц") + '</div>' +
+      '<div class="op-amount' + (d ? "" : " zero") + '"><span class="op-num">' + FN.esc(amountText) + '</span><span class="op-cur">' + FN.esc(symbol) + '</span></div>' +
+      '<div class="op-preview">Можно настроить период, что считать и перенос</div>' +
+      '<div class="op-error" id="tx-error">' + FN.esc(ui.limitError || "") + '</div>' +
+    '</div>' +
+    '<div class="op-panel">' +
+      '<div class="op-tools">' +
+        '<button class="tool-btn" data-action="limit-period" data-period="month" aria-label="На месяц" style="' + (period === "month" ? "color:var(--blue);background:var(--blue-soft)" : "") + '">' + ICON.calendar + '</button>' +
+        '<button class="tool-btn" data-action="limit-period" data-period="week" aria-label="На неделю" style="' + (period === "week" ? "color:var(--blue);background:var(--blue-soft)" : "") + '">' + ICON.wallet + '</button>' +
+        '<span class="tool-btn" aria-hidden="true">' + ICON.repeatSvg + '</span>' +
+        '<button class="tool-done" data-action="save-budget">Готово</button>' +
+      '</div>' +
+      '<div class="keypad">' + keypad + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
 function tagSheet() {
   return '<div class="sheet"><h2>Новый тег</h2>' +
     '<div class="field"><label for="tag-name">Название</label><input id="tag-name" class="input" autocomplete="off" placeholder="Например, «Отпуск»"></div>' +
@@ -471,9 +580,29 @@ var actions = {
     var topic = INFO[el.dataset.topic] || { title: "Справка", text: "" };
     openModal({ type: "info", title: topic.title, text: topic.text });
   },
-  "nav-back": function () { screen = "overview"; ui.menu = null; render(); },
+  "nav-back": function () {
+    if (screen === "catops") screen = "category";
+    else if (screen === "category") screen = "analytics";
+    else screen = "overview";
+    ui.menu = null;
+    render();
+  },
   "open-screen": function (el) {
     screen = el.dataset.screen || "overview";
+    ui.menu = null;
+    try { window.scrollTo(0, 0); } catch (e) {}
+    render();
+  },
+  "open-category": function (el) {
+    ui.catId = el.dataset.id;
+    ui.catMonth = overviewMonth;
+    screen = "category";
+    ui.menu = null;
+    try { window.scrollTo(0, 0); } catch (e) {}
+    render();
+  },
+  "open-catops": function () {
+    screen = "catops";
     ui.menu = null;
     try { window.scrollTo(0, 0); } catch (e) {}
     render();
@@ -658,23 +787,82 @@ var actions = {
     var lim = Number(state.settings.budgetLimit) || 0;
     ui.limitPeriod = state.settings.budgetPeriod === "week" ? "week" : "month";
     ui.limitDraft = lim > 0 ? limitDisplay(lim) : "";
-    openModal({ type: "limit" });
+    ui.limitExpr = lim > 0 ? limitDisplay(lim) : "";
+    ui.limitError = "";
+    openModal({ type: "budget" });
+  },
+  "bkp": function (el) {
+    var key = el.dataset.key;
+    var e = ui.limitExpr || "";
+    var isOp = function (ch) { return "+-*/".indexOf(ch) !== -1; };
+    if (key === "back") e = e.slice(0, -1);
+    else if (key === ".") {
+      var lastDot = e.split(/[+\-*/]/).pop();
+      if (lastDot.indexOf(".") === -1) e += lastDot === "" ? "0." : ".";
+    } else if (isOp(key)) {
+      if (e === "") { if (key === "-") e = "-"; }
+      else if (isOp(e.slice(-1))) e = e.slice(0, -1) + key;
+      else e += key;
+    } else {
+      var last = e.split(/[+\-*/]/).pop();
+      if (last === "0" && e.length > 0) e = e.slice(0, -1) + key;
+      else if (e.length < 18) e += key;
+    }
+    ui.limitExpr = e;
+    ui.limitError = "";
+    renderModal();
   },
   "limit-period": function (el) {
-    var elIn = document.getElementById("limit-amount");
-    if (elIn) ui.limitDraft = elIn.value;
     ui.limitPeriod = el.dataset.period === "week" ? "week" : "month";
+    ui.limitError = "";
     renderModal();
   },
   "save-limit": function () {
-    var el = document.getElementById("limit-amount");
-    var txt = el ? el.value : "";
-    var v = txt.trim() === "" ? 0 : FN.parseAmount(txt);
-    if (v === null || v < 0) return modalError("Введите сумму лимита числом");
+    var v = ui.limitExpr ? FN.calc(ui.limitExpr) : 0;
+    if (v === null || v < 0) { ui.limitError = "Введите сумму лимита числом"; renderModal(); return; }
     state.settings.budgetLimit = FN.round2(v);
     state.settings.budgetPeriod = ui.limitPeriod === "week" ? "week" : "month";
     FN.saveState();
     closeModal();
+  },
+  "open-goal-new": function () {
+    ui.goalDraft = { name: "" };
+    openModal({ type: "goal" });
+  },
+  "save-goal": function () {
+    var el = document.getElementById("goal-name");
+    var name = (el ? el.value : "").trim().slice(0, 60);
+    if (!name) { try { if (el) el.focus(); } catch (e) {} return; }
+    if (!Array.isArray(state.goals)) state.goals = [];
+    state.goals.push({ id: FN.uid(), name: name, emoji: goalEmoji(name), amount: 0 });
+    FN.saveState();
+    closeModal();
+  },
+  "open-goal": function (el) { openModal({ type: "goal-edit", id: el.dataset.id }); },
+  "save-goal-edit": function () {
+    var m = ui.modal; if (!m || m.type !== "goal-edit") return;
+    var g = findById(state.goals || [], m.id);
+    if (!g) { closeModal(); return; }
+    var el = document.getElementById("goal-edit-amount");
+    var txt = el ? el.value : "";
+    var v = txt.trim() === "" ? 0 : FN.parseAmount(txt);
+    if (v === null || v < 0) return modalError("Введите сумму числом");
+    g.amount = FN.round2(v);
+    FN.saveState();
+    closeModal();
+  },
+  "ask-delete-goal": function () {
+    var m = ui.modal; if (!m || m.type !== "goal-edit") return;
+    var g = findById(state.goals || [], m.id);
+    if (!g) { closeModal(); return; }
+    openModal({
+      type: "confirm", title: "Удалить накопление «" + g.name + "»?", text: "Цель будет удалена, отложенная сумма вернётся в свободные средства.", yes: "Удалить",
+      action: function () {
+        state.goals = (state.goals || []).filter(function (x) { return x.id !== g.id; });
+        FN.saveState();
+        closeModal();
+      }
+    });
   },
   "open-backup": function () { openModal({ type: "backup" }); },
   "backup-export": function () {
@@ -718,6 +906,20 @@ document.addEventListener("input", function (ev) {
     return;
   }
   if (t.id === "limit-amount") { ui.limitDraft = t.value; return; }
+  if (t.id === "goal-name") {
+    if (!ui.goalDraft) ui.goalDraft = { name: "" };
+    ui.goalDraft.name = t.value;
+    var big = document.querySelector(".goal-big");
+    if (big) big.innerHTML = t.value.trim() ? goalEmoji(t.value) : ICON.banknote;
+    return;
+  }
+  if (t.id === "ops-search") {
+    ui.opsSearch = t.value;
+    render();
+    var el2 = document.getElementById("ops-search");
+    if (el2) { try { el2.focus(); el2.setSelectionRange(el2.value.length, el2.value.length); } catch (e) {} }
+    return;
+  }
 });
 
 document.addEventListener("change", function (ev) {

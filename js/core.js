@@ -1,4 +1,4 @@
-/* «Мои финансы» — core: state, storage, formatting, calculator and finance calculations. */
+﻿/* «Мои финансы» — core: state, storage, formatting, calculator and finance calculations. */
 (function () {
   "use strict";
 
@@ -326,10 +326,11 @@
     return { income: round2(income), expense: round2(expense) };
   }
 
-  function spentByCategory(ym) {
+  function spentByCategory(ym, kind) {
+    var want = kind || "expense";
     var map = {};
     (state.transactions || []).forEach(function (t) {
-      if (t.kind !== "expense" || monthKey(t.date) !== ym) return;
+      if (t.kind !== want || monthKey(t.date) !== ym) return;
       map[t.categoryId] = round2((map[t.categoryId] || 0) + transactionAmount(t));
     });
     return map;
@@ -497,12 +498,23 @@
     spentPeriod = round2(spentPeriod);
     var daysLeft = Math.max(1, daysUntil(end, td) + 1);
     var remaining = limit > 0 ? round2(limit - spentPeriod) : 0;
-    var perDay = limit > 0 ? round2(Math.max(0, remaining) / daysLeft) : 0;
+    var daysTotal = period === "week" ? 7 : daysInMonth(Number(today.split("-")[0]), Number(today.split("-")[1]) - 1);
+    var perDay = limit > 0 ? round2(limit / daysTotal) : 0;
+    var leftToday = limit > 0 ? round2(Math.max(0, perDay - spentOn(today))) : 0;
     return {
       limit: limit, period: period, start: start, end: end,
       spentPeriod: spentPeriod, spentToday: spentOn(today),
-      remaining: remaining, daysLeft: daysLeft, perDay: perDay
+      remaining: remaining, daysLeft: daysLeft, perDay: perDay,
+      daysTotal: daysTotal, leftToday: leftToday
     };
+  }
+
+  function goalsTotal() {
+    return round2((state.goals || []).reduce(function (s, g) { return s + (Number(g.amount) || 0); }, 0));
+  }
+
+  function freeBalance() {
+    return round2(totalBalance() - goalsTotal());
   }
 
   window.FN = {
@@ -519,6 +531,7 @@
     upcomingPlanned: upcomingPlanned, freeSummary: freeSummary, pad2: pad2,
     daysInMonthYM: daysInMonthYM, timeHM: timeHM, dailySeries: dailySeries, cumulative: cumulative,
     spentOn: spentOn, daysElapsed: daysElapsed, avgPerDay: avgPerDay, topCategory: topCategory,
-    balanceSeries: balanceSeries, forecastExpense: forecastExpense, budgetInfo: budgetInfo
+    balanceSeries: balanceSeries, forecastExpense: forecastExpense, budgetInfo: budgetInfo,
+    goalsTotal: goalsTotal, freeBalance: freeBalance
   };
 })();

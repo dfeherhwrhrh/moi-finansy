@@ -1,4 +1,4 @@
-/* «Мои финансы» — views: Обзор, Аналитика, Баланс, Бюджет, Операции, Настройки.
+/* «Мои финансы» — views: Обзор, Аналитика, Категория, Баланс, Бюджет, Операции, Настройки.
    Uses globals from app.js: screen, overviewMonth, ui. */
 var ICON = {
   back: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -19,7 +19,9 @@ var ICON = {
   scan: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7 9h10M7 12h10M7 15h6"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>',
   star: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.9 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8L12 3z"/></svg>',
-  chart: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>'
+  chart: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>',
+  banknote: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>',
+  list: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>'
 };
 
 /* ---------- Shared header ---------- */
@@ -45,13 +47,14 @@ function screenWrap(header, body, extra) {
 
 /* ---------- Charts ---------- */
 
-/* Smooth area line chart. series: array of numbers (>= 0 for income/expense, any for balance). */
+/* Area line chart with dashed grid, start dot and optional limit line. */
 function chartSvg(series, color, opts) {
   opts = opts || {};
   var W = 300, H = opts.height || 110, pad = 8;
   var n = series.length || 1;
   var maxV = Math.max.apply(null, series.concat([opts.minZero === false ? -Infinity : 0]));
   var minV = Math.min.apply(null, series.concat([0]));
+  if (opts.limit) { maxV = Math.max(maxV, opts.limit); minV = Math.min(minV, 0); }
   if (!isFinite(maxV)) maxV = 1;
   if (maxV === minV) maxV = minV + 1;
   var span = maxV - minV;
@@ -66,58 +69,96 @@ function chartSvg(series, color, opts) {
   var area = line + " L" + (W - pad).toFixed(1) + "," + zeroY.toFixed(1) + " L" + pad + "," + zeroY.toFixed(1) + " Z";
   var grid = "";
   if (opts.grid !== false) {
-    for (var g = 0; g < 4; g++) {
-      var gy = pad + (H - 2 * pad) * g / 3;
-      grid += '<line x1="' + pad + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + gy.toFixed(1) + '" stroke="rgba(255,255,255,0.07)" stroke-width="1"></line>';
+    var cols = 8, rows = 4;
+    for (var g = 0; g <= rows; g++) {
+      var gy = pad + (H - 2 * pad) * g / rows;
+      grid += '<line x1="' + pad + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + gy.toFixed(1) + '" stroke="rgba(255,255,255,0.14)" stroke-width="1" stroke-dasharray="3 4"></line>';
+    }
+    for (var c = 0; c <= cols; c++) {
+      var gx = pad + (W - 2 * pad) * c / cols;
+      grid += '<line x1="' + gx.toFixed(1) + '" y1="' + pad + '" x2="' + gx.toFixed(1) + '" y2="' + (H - pad) + '" stroke="rgba(255,255,255,0.10)" stroke-width="1" stroke-dasharray="3 4"></line>';
     }
   }
-  var todayMark = "";
-  if (opts.todayIndex !== undefined && opts.todayIndex !== null) {
-    var tx = pad + (n > 1 ? (opts.todayIndex / (n - 1)) * (W - 2 * pad) : 0);
-    todayMark = '<line x1="' + tx.toFixed(1) + '" y1="' + (pad - 2) + '" x2="' + tx.toFixed(1) + '" y2="' + (H - pad) + '" stroke="' + color + '" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"></line>' +
-      '<text x="' + Math.min(Math.max(tx, 16), W - 30).toFixed(1) + '" y="' + (pad - 1) + '" fill="' + color + '" font-size="9" text-anchor="middle">Сегодня</text>';
+  var extra = "";
+  var first = pts[0].split(",");
+  if (opts.dots) {
+    extra += '<circle cx="' + first[0] + '" cy="' + first[1] + '" r="4" fill="none" stroke="' + (opts.dotColor || color) + '" stroke-width="2.4"></circle>';
+  }
+  if (opts.limit) {
+    var ly = H - pad - ((opts.limit - minV) / span) * (H - 2 * pad);
+    extra += '<line x1="' + pad + '" y1="' + ly.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + ly.toFixed(1) + '" stroke="#ff9f0a" stroke-width="1.6" stroke-dasharray="4 4"></line>';
   }
   var id = "grad" + Math.random().toString(36).slice(2, 8);
   return '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img">' +
-    '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + color + '" stop-opacity="0.32"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></linearGradient></defs>' +
+    '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + color + '" stop-opacity="0.22"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></linearGradient></defs>' +
     grid +
     '<path d="' + area + '" fill="url(#' + id + ')"></path>' +
     '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>' +
-    todayMark + '</svg>';
+    extra + '</svg>';
 }
 
 /* Small sparkline for overview cards. */
-function sparkSvg(series, color, bars) {
+function sparkSvg(series, color, opts) {
+  opts = opts || {};
   var W = 100, H = 30;
   var n = series.length || 1;
   var maxV = Math.max.apply(null, series.concat([1]));
+  if (opts.limit) maxV = Math.max(maxV, opts.limit);
   var out = "";
-  if (bars) {
-    var bw = W / n;
-    series.forEach(function (v, i) {
-      if (v <= 0) return;
-      var h = Math.max(2, v / maxV * H);
-      out += '<rect x="' + (i * bw + 0.4).toFixed(2) + '" y="' + (H - h).toFixed(2) + '" width="' + Math.max(1, bw - 1.2).toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1" fill="' + color + '"></rect>';
-    });
-    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + out + '</svg>';
+  var first = series.length ? series[0] : 0;
+  var grid = "";
+  if (opts.grid) {
+    for (var gy = 0; gy <= 3; gy++) {
+      var yy = (gy * H / 3).toFixed(1);
+      grid += '<line x1="0" y1="' + yy + '" x2="100" y2="' + yy + '" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"></line>';
+    }
+    for (var gx = 0; gx <= 8; gx++) {
+      var xx = (gx * W / 8).toFixed(1);
+      grid += '<line x1="' + xx + '" y1="0" x2="' + xx + '" y2="' + H + '" stroke="rgba(255,255,255,0.12)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"></line>';
+    }
+  }
+  if (opts.limit) {
+    grid += '<line x1="0" y1="4" x2="100" y2="4" stroke="#ff9f0a" stroke-width="1.6" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"></line>';
   }
   var pts = [];
   for (var i = 0; i < n; i++) {
     var x = n > 1 ? (i / (n - 1)) * W : 0;
-    var y = H - (series[i] / maxV) * (H - 3) - 1;
+    var y = H - (series[i] / maxV) * (H - 6) - 2;
     pts.push(x.toFixed(1) + "," + y.toFixed(1));
   }
   var line = "M" + pts.join(" L");
   var area = line + " L" + W + "," + H + " L0," + H + " Z";
-  return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
-    '<path d="' + area + '" fill="' + color + '" opacity="0.14"></path>' +
-    '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="1.6" vector-effect="non-scaling-stroke"></path></svg>';
+  out += '<path d="' + area + '" fill="' + color + '" opacity="0.12"></path>' +
+    '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="1.8" vector-effect="non-scaling-stroke"></path>';
+  if (opts.dots && pts.length) {
+    var p0 = pts[0].split(",");
+    var p1 = pts[pts.length - 1].split(",");
+    out += '<circle cx="' + p0[0] + '" cy="' + p0[1] + '" r="2" fill="none" stroke="' + color + '" stroke-width="1.4"></circle>';
+    out += '<circle cx="' + p1[0] + '" cy="' + p1[1] + '" r="1.8" fill="#6b6b70"></circle>';
+  }
+  return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + grid + out + '</svg>';
 }
 
 function xLabels(ym) {
   var n = FN.daysInMonthYM(ym);
   var days = [1, 5, 9, 13, 17, 21, 25, 29].filter(function (d) { return d <= n; });
   return '<div class="x-labels">' + days.map(function (d) { return '<span>' + d + '</span>'; }).join('') + '</div>';
+}
+
+/* Ring progress with emoji inside. */
+function ringHtml(pct, color, icon, size) {
+  var s = size || 60;
+  var r = (s - 8) / 2;
+  var cx = s / 2;
+  var c = 2 * Math.PI * r;
+  var p = Math.max(0, Math.min(100, Number(pct) || 0));
+  var off = c * (1 - p / 100);
+  var col = p >= 99.5 ? color : (color === "var(--blue)" || color === "#0a84ff" ? "#0a84ff" : "#8e8e93");
+  return '<span class="ring" style="width:' + s + 'px;height:' + s + 'px">' +
+    '<svg viewBox="0 0 ' + s + ' ' + s + '" width="' + s + '" height="' + s + '">' +
+    '<circle cx="' + cx + '" cy="' + cx + '" r="' + r + '" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.16)" stroke-width="4"></circle>' +
+    (p > 0.5 ? '<circle cx="' + cx + '" cy="' + cx + '" r="' + r + '" fill="none" stroke="' + col + '" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + off.toFixed(1) + '" transform="rotate(-90 ' + cx + ' ' + cx + ')"></circle>' : "") +
+    '</svg><span class="ring-em">' + icon + '</span></span>';
 }
 
 /* ---------- Operation row ---------- */
@@ -127,12 +168,12 @@ function opRowHtml(t) {
   var emoji = cat ? cat.icon : "📦";
   var name = cat ? cat.name + (t.subcategory ? " · " + t.subcategory : "") : (t.kind === "income" ? "Доход" : "Расход");
   var when = FN.dateHuman(t.date) + (t.createdAt ? ", " + FN.timeHM(t.createdAt) : "");
-  var sign = t.kind === "income" ? "+ " : "− ";
+  var sign = t.kind === "income" ? "+" : "−";
   return '<button class="op-row" data-action="edit-tx" data-id="' + t.id + '"><div class="op-row-in">' +
-    '<span class="op-ic">' + emoji + '</span>' +
+    '<span class="op-ic' + (t.kind === "income" ? " inc" : "") + '">' + emoji + '</span>' +
     '<span class="grow"><span class="op-name">' + FN.esc(name) + '</span>' +
     '<span class="op-when">' + FN.esc(when) + '</span></span>' +
-    '<span class="op-amount">' + sign + FN.esc(FN.money(t.amount)) + '</span></div></button>';
+    '<span class="op-amount' + (t.kind === "income" ? " pos" : "") + '">' + sign + FN.esc(FN.money(t.amount)) + '</span></div></button>';
 }
 
 function sortedTransactionsDesc(list) {
@@ -148,7 +189,12 @@ function plannedRowHtml(p) {
     '<span class="op-ic">' + (cat ? cat.icon : "📅") + '</span>' +
     '<span class="grow"><span class="op-name">' + FN.esc(p.name) + '</span>' +
     '<span class="op-when">' + FN.esc(FN.dateHuman(p.nextDate)) + ' · предстоящий платёж</span></span>' +
-    '<span class="op-amount">− ' + FN.esc(FN.money(p.amount)) + '</span></div></button>';
+    '<span class="op-amount">−' + FN.esc(FN.money(p.amount)) + '</span></div></button>';
+}
+
+function topCategoryTopText(ym, kind) {
+  var top = FN.topCategory(ym, kind);
+  return top ? top.category.icon + " " + top.category.name : "";
 }
 
 /* ---------- 1. Обзор (Overview) ---------- */
@@ -159,6 +205,8 @@ function viewOverview() {
   var inc = totals.income, exp = totals.expense;
   var net = FN.round2(inc - exp);
   var balance = FN.totalBalance();
+  var goalsExist = (state.goals || []).length > 0;
+  var free = FN.freeBalance();
   var incDaily = FN.dailySeries(ym, "income");
   var expDaily = FN.dailySeries(ym, "expense");
   var balSeries = FN.balanceSeries(ym);
@@ -171,33 +219,62 @@ function viewOverview() {
     return '<button class="stat-card' + (extraClass ? " " + extraClass : "") + '" data-action="' + action + '"' + (screenName ? ' data-screen="' + screenName + '"' : '') + '>' + inner + '</button>';
   }
 
-  var cardIncome = statCard("open-screen", "analytics",
-    '<span class="stat-label"><i class="cdot" style="background:var(--blue)"></i>Доход за месяц</span>' +
-    '<span class="stat-val">' + FN.esc(FN.money(inc)) + '</span>' +
-    '<span class="stat-cap">' + (inc > 0 ? FN.esc(topCategoryTopText(ym, "income")) : "Пока нет") + '</span>' +
-    sparkSvg(FN.cumulative(incDaily), "#0a84ff", false));
+  /* Верхняя карточка: доход и расход в одном блоке */
+  var spentCats = FN.spentByCategory(ym);
+  var expTop = state.categories.filter(function (c) { return c.kind === "expense"; })
+    .map(function (c) { return { c: c, amount: spentCats[c.id] || 0 }; })
+    .filter(function (x) { return x.amount > 0; })
+    .sort(function (a, b) { return b.amount - a.amount; }).slice(0, 2);
+  var expSegs = expTop.map(function (x) {
+    var share = exp > 0 ? x.amount / exp * 100 : 0;
+    return { icon: x.c.icon, pct: share, name: x.c.name };
+  });
+  var expCatsLine = expSegs.length
+    ? expSegs.map(function (s) { return '<span class="ov-tc-cat">' + s.icon + ' ' + FN.pct(s.pct) + '%</span>'; }).join('')
+    : '<span class="ov-tc-cat">Пока нет</span>';
+  var expBar = expSegs.length
+    ? expSegs.map(function (s, i) {
+        return '<span class="ov-seg" style="width:' + Math.max(2, s.pct).toFixed(1) + '%;background:' + (i === 0 ? "#8e8e93" : "#5e5e63") + '"></span>';
+      }).join('')
+    : '';
+  var topInc = FN.topCategory(ym, "income");
+  var incCatsLine = topInc ? '<span class="ov-tc-cat">' + FN.esc(topInc.category.icon + " " + topInc.category.name) + '</span>' : '<span class="ov-tc-cat">Пока нет</span>';
 
-  var cardExpense = statCard("open-screen", "analytics",
-    '<span class="stat-label"><i class="cdot" style="background:var(--danger)"></i>Расход за месяц</span>' +
-    '<span class="stat-val">' + FN.esc(FN.money(exp)) + '</span>' +
-    '<span class="stat-cap">' + (topExp ? FN.esc(topExp.category.icon + " " + topExp.category.name) : "Пока нет") + '</span>' +
-    sparkSvg(expDaily, "#ff453a", true));
+  var topCard = '<div class="card ov-top">' +
+    '<button class="stat-chev" data-action="open-screen" data-screen="analytics" aria-label="Аналитика">' + ICON.chev + '</button>' +
+    '<div class="ov-top-cols">' +
+      '<button class="ov-top-col" data-action="open-screen" data-screen="analytics">' +
+        '<span class="ov-tc-amount"><i class="cdot" style="background:var(--blue)"></i>' + FN.esc(FN.money(inc)) + '</span>' +
+        '<span class="ov-tc-cap">Доход за месяц</span>' +
+        incCatsLine +
+        '<span class="ov-bar"><span class="ov-bar-fill" style="width:' + (inc > 0 ? 100 : 0) + '%"></span></span>' +
+      '</button>' +
+      '<button class="ov-top-col" data-action="open-screen" data-screen="analytics">' +
+        '<span class="ov-tc-amount"><i class="cdot" style="background:#8e8e93"></i>' + FN.esc(FN.money(exp)) + '</span>' +
+        '<span class="ov-tc-cap">Расход за месяц</span>' +
+        '<span class="ov-tc-cats">' + expCatsLine + '</span>' +
+        '<span class="ov-bar ov-bar-split">' + expBar + '</span>' +
+      '</button>' +
+    '</div></div>';
 
   var cardBalance = statCard("open-screen", "balance",
-    '<span class="stat-label">Баланс</span>' +
-    '<span class="stat-val">' + FN.esc(FN.money(balance)) + '</span>' +
-    '<span class="stat-cap">Всего</span>' +
-    '<span class="stat-extra"><span class="v">' + FN.esc(FN.money(net)) + '</span><span class="l">За месяц</span></span>' +
-    sparkSvg(balSeries, "#0a84ff", false));
+    '<span class="stat-chev">' + ICON.chev + '</span>' +
+    '<span class="stat-title">Баланс</span>' +
+    '<span class="stat-val">' + FN.esc(FN.money(goalsExist ? free : balance)) + '</span>' +
+    '<span class="stat-cap">' + (goalsExist ? "Свободно" : "Всего") + '</span>' +
+    '<span class="stat-extra"><span class="v blue">' + (net >= 0 ? "+" : "−") + FN.esc(FN.money(Math.abs(net))) + '</span><span class="l">За месяц</span></span>' +
+    sparkSvg(balSeries, "#0a84ff", { dots: true, limit: null, grid: true }));
 
+  var budgetHasLimit = budget.limit > 0;
   var cardBudget = statCard("open-screen", "budget",
-    '<span class="stat-label">Бюджет</span>' +
-    '<span class="stat-val">' + FN.esc(FN.money(spentToday)) + '</span>' +
-    '<span class="stat-cap">Потрачено сегодня</span>' +
-    '<span class="stat-extra"><span class="v">' + FN.esc(FN.money(exp)) + '</span><span class="l">Потрачено</span></span>' +
-    sparkSvg(expDaily, "#0a84ff", false));
+    '<span class="stat-chev">' + ICON.chev + '</span>' +
+    '<span class="stat-title">Бюджет</span>' +
+    '<span class="stat-val">' + FN.esc(FN.money(budgetHasLimit ? budget.leftToday : spentToday)) + '</span>' +
+    '<span class="stat-cap">' + (budgetHasLimit ? "Осталось на сегодня" : "Потрачено сегодня") + '</span>' +
+    '<span class="stat-extra"><span class="v">' + FN.esc(FN.money(budgetHasLimit ? Math.max(0, budget.remaining) : exp)) + '</span><span class="l">' + (budgetHasLimit ? "Осталось в бюджете" : "Потрачено") + '</span></span>' +
+    sparkSvg(expDaily, "#0a84ff", { limit: budgetHasLimit ? budget.perDay : null, grid: true }));
 
-  var body = '<div class="grid2">' + cardIncome + cardExpense + cardBalance + cardBudget + '</div>';
+  var body = topCard + '<div class="grid2">' + cardBalance + cardBudget + '</div>';
 
   var todayISO = FN.todayISO();
   var upcoming = (state.planned || []).filter(function (p) { return p.nextDate >= todayISO; })
@@ -206,7 +283,7 @@ function viewOverview() {
   var listHtml = "";
   upcoming.slice(0, 3).forEach(function (p) { listHtml += plannedRowHtml(p); });
   recent.forEach(function (t) { listHtml += opRowHtml(t); });
-  if (!listHtml) listHtml = '<div class="hint" style="padding:6px 2px 10px">Операций пока нет — нажмите синюю кнопку «+», чтобы добавить первую.</div>';
+  if (!listHtml) listHtml = '<div class="hint" style="padding:10px 4px">Операций пока нет — нажмите синюю кнопку «+», чтобы добавить первую.</div>';
 
   body += '<div class="ops-head"><div><div class="h2">Операции</div><div class="cap">Предстоящие и прошлые</div></div>' +
     '<button class="pill-btn" data-action="open-screen" data-screen="operations">См. все</button></div>' +
@@ -218,16 +295,9 @@ function viewOverview() {
     '<button class="round-btn dots" data-action="toggle-menu" data-menu="main" aria-label="Меню">•••</button></div></div>';
 
   var bottom = '<div class="ov-bottom">' +
-    '<div class="ov-arrows"><button class="round-btn sm" data-action="ov-month" data-delta="-1" aria-label="Предыдущий месяц">‹</button>' +
-    '<button class="round-btn sm" data-action="ov-month" data-delta="1" aria-label="Следующий месяц">›</button></div>' +
     '<button class="fab" data-action="quick-add" aria-label="Новая операция">+</button></div>';
 
   return screenWrap(header, body, bottom);
-}
-
-function topCategoryTopText(ym, kind) {
-  var top = FN.topCategory(ym, kind);
-  return top ? top.category.icon + " " + top.category.name : "";
 }
 
 /* ---------- 2. Аналитика ---------- */
@@ -239,71 +309,197 @@ function viewAnalytics() {
   var expDaily = FN.dailySeries(ym, "expense");
   var incCum = FN.cumulative(incDaily);
   var expCum = FN.cumulative(expDaily);
-  var spent = FN.spentByCategory(ym);
-  var cats = state.categories.filter(function (c) { return c.kind === "expense"; });
-  var rows = cats.map(function (c) { return { c: c, amount: spent[c.id] || 0 }; })
+
+  var incSpent = FN.spentByCategory(ym, "income");
+  var incomeCats = state.categories.filter(function (c) { return c.kind === "income"; })
+    .map(function (c) { return { c: c, amount: incSpent[c.id] || 0 }; })
     .filter(function (x) { return x.amount > 0; })
     .sort(function (a, b) { return b.amount - a.amount; });
-  var expTotal = FN.round2(rows.reduce(function (s, x) { return s + x.amount; }, 0));
+  var expenseCats = state.categories.filter(function (c) { return c.kind === "expense"; })
+    .map(function (c) { return { c: c, amount: incSpent[c.id] || 0 }; })
+    .filter(function (x) { return x.amount > 0; })
+    .sort(function (a, b) { return b.amount - a.amount; });
+  var incTotal = FN.round2(incomeCats.reduce(function (s, x) { return s + x.amount; }, 0));
+  var expTotal = FN.round2(expenseCats.reduce(function (s, x) { return s + x.amount; }, 0));
 
-  var body = '';
-  body += '<div class="card chart-card">' +
-    '<div class="stat-label"><i class="cdot" style="background:var(--blue)"></i>Доход</div>' +
-    '<div class="stat-val">' + FN.esc(FN.money(totals.income)) + '</div>' +
-    '<div class="stat-cap">' + FN.esc(FN.money(FN.avgPerDay(ym, "income"))) + ' в день</div>' +
-    chartSvg(incCum, "#0a84ff", { grid: false, height: 96 }) + xLabels(ym) + '</div>';
-
-  body += '<div class="card chart-card">' +
-    '<div class="stat-label"><i class="cdot" style="background:var(--danger)"></i>Расходы</div>' +
-    '<div class="stat-val">' + FN.esc(FN.money(totals.expense)) + '</div>' +
-    '<div class="stat-cap">' + FN.esc(FN.money(FN.avgPerDay(ym, "expense"))) + ' в день</div>' +
-    chartSvg(expCum, "#ff453a", { grid: false, height: 96 }) + xLabels(ym) + '</div>';
-
-  body += '<div class="card"><div class="h">Распределение</div><div class="cap" style="margin-bottom:4px">Расходы</div>';
-  if (!rows.length) {
-    body += '<div class="hint" style="padding:8px 0">В этом месяце расходов нет.</div>';
-  } else {
-    body += rows.map(function (x) {
-      var share = expTotal > 0 ? x.amount / expTotal * 100 : 0;
-      return '<div class="dist-row"><span class="op-ic">' + x.c.icon + '</span>' +
-        '<span class="grow"><span class="dist-pct">' + FN.pct(share) + '%</span>' +
-        '<span class="dist-name" style="display:block">' + FN.esc(x.c.name) + '</span></span>' +
-        '<span class="dist-amount">' + FN.esc(FN.money(x.amount)) + '</span><span class="muted">' + ICON.chev + '</span></div>';
-    }).join('');
+  function catCard(x, total) {
+    var share = total > 0 ? x.amount / total * 100 : 0;
+    var color = x.c.kind === "income" ? "#0a84ff" : "#8e8e93";
+    var sub = x.c.kind === "income" ? "income" : "expense";
+    return '<button class="cat-stat" data-action="open-category" data-id="' + x.c.id + '">' +
+      ringHtml(share, color, x.c.icon, 58) +
+      '<span class="cat-stat-body"><span class="badge' + (share >= 99.5 ? " blue" : "") + '">' + FN.pct(share) + ' %</span>' +
+      '<span class="cat-stat-name">' + FN.esc(x.c.name) + '</span>' +
+      '<span class="cat-stat-amount">' + FN.esc(FN.money(x.amount)) + '</span></span>' +
+      '<span class="cat-stat-chev">' + ICON.chev + '</span></button>';
   }
-  body += '</div>';
+
+  var body = '<div class="card an-top">' +
+    '<div class="an-col"><div class="stat-label"><i class="cdot" style="background:var(--blue)"></i>Доход</div>' +
+    '<div class="an-val">' + FN.esc(FN.money(totals.income)) + '</div>' +
+    '<div class="an-cap">' + FN.esc(FN.money(FN.avgPerDay(ym, "income"))) + ' в день</div>' +
+    chartSvg(incCum, "#0a84ff", { grid: true, height: 86, dots: true }) + xLabels(ym) + '</div>' +
+    '<div class="an-col"><div class="stat-label"><i class="cdot" style="background:#8e8e93"></i>Расходы</div>' +
+    '<div class="an-val">' + FN.esc(FN.money(totals.expense)) + '</div>' +
+    '<div class="an-cap">' + FN.esc(FN.money(FN.avgPerDay(ym, "expense"))) + ' в день</div>' +
+    chartSvg(expCum, "#8e8e93", { grid: true, height: 86, dots: true }) + xLabels(ym) + '</div>' +
+    '</div>';
+
+  body += '<div class="sec-title">Распределение</div>';
+  body += '<div class="sec-sub">Доход</div>';
+  if (!incomeCats.length) body += '<div class="hint" style="padding:2px 2px 6px">В этом месяце доходов нет.</div>';
+  else body += '<div class="cat-grid">' + incomeCats.map(function (x) { return catCard(x, incTotal); }).join('') + '</div>';
+
+  body += '<div class="sec-sub">Расходы</div>';
+  if (!expenseCats.length) body += '<div class="hint" style="padding:2px 2px 6px">В этом месяце расходов нет.</div>';
+  else body += '<div class="cat-grid">' + expenseCats.map(function (x) { return catCard(x, expTotal); }).join('') + '</div>';
+
+  var bottom = '<div class="ov-bottom">' +
+    '<div class="ov-arrows"><button class="round-btn sm" data-action="ov-month" data-delta="-1" aria-label="Предыдущий месяц">‹</button>' +
+    '<button class="round-btn sm" data-action="ov-month" data-delta="1" aria-label="Следующий месяц">›</button></div>' +
+    '<button class="fab" data-action="quick-add" aria-label="Новая операция">+</button></div>';
 
   var header = pageHeader("Аналитика", { left: "back", menu: true, sub: FN.monthLabel(ym) + " · по категориям" });
-  return screenWrap(header, body);
+  return screenWrap(header, body, bottom);
 }
 
-/* ---------- 3. Баланс ---------- */
+/* ---------- 3. Карточка категории ---------- */
+
+function categoryStats(catId, ym) {
+  var cat = FN.categoryById(catId);
+  var list = (state.transactions || []).filter(function (t) { return t.categoryId === catId && FN.monthKey(t.date) === ym; });
+  var amount = FN.round2(list.reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0));
+  var totals = FN.monthTotals(ym);
+  return { cat: cat, list: sortedTransactionsDesc(list), amount: amount, totals: totals, count: list.length };
+}
+
+function viewCategory() {
+  var catId = ui.catId;
+  var ym = ui.catMonth || overviewMonth;
+  var st = categoryStats(catId, ym);
+  var cat = st.cat;
+  if (!cat) return screenWrap(pageHeader("Категория", { left: "back" }), '<div class="hint">Категория не найдена</div>');
+
+  var isIncome = cat.kind === "income";
+  var total = isIncome ? st.totals.income : st.totals.expense;
+  var share = total > 0 ? st.amount / total * 100 : 0;
+  var color = isIncome ? "#0a84ff" : "#8e8e93";
+  var boxLabel = isIncome ? "Получено" : "Потрачено";
+  var boxSub = isIncome ? (FN.pct(share) + " % от доходов") : (FN.pct(share) + " % от расходов");
+
+  var body = '<div class="card cat-hero">' +
+    ringHtml(share, color, cat.icon, 76) +
+    '<div class="cat-hero-name">' + FN.esc(cat.name + (cat.kind === "income" ? "" : "")) + '</div>' +
+    '<div class="cat-hero-sub">' + FN.esc(FN.monthLabel(ym)) + '</div>' +
+    '<div class="cat-hero-boxes">' +
+      '<div class="ch-box"><div class="lbl">' + boxLabel + '</div><div class="val">' + FN.esc(FN.money(st.amount)) + '</div><div class="lbl">' + FN.esc(boxSub) + '</div></div>' +
+      '<div class="ch-box"><div class="lbl">Операции</div><div class="val">' + st.count + '</div></div>' +
+    '</div></div>';
+
+  body += '<button class="cat-all-ops" data-action="open-catops">' +
+    '<span class="op-ic blue-ic">' + ICON.list + '</span>' +
+    '<span class="grow cat-all-name">Все операции</span>' +
+    '<span class="cat-all-count">' + st.count + '</span>' +
+    '<span class="cat-stat-chev">' + ICON.chev + '</span></button>';
+
+  var bottom = '<div class="ov-bottom"><button class="fab" data-action="quick-add" aria-label="Новая операция">+</button></div>';
+  var header = '<div class="page-head"><button class="round-btn" data-action="nav-back" aria-label="Назад">' + ICON.back + '</button></div>';
+  return screenWrap(header, body, bottom);
+}
+
+/* ---------- 4. Операции категории ---------- */
+
+function viewCategoryOps() {
+  var catId = ui.catId;
+  var ym = ui.catMonth || overviewMonth;
+  var st = categoryStats(catId, ym);
+  var cat = st.cat;
+  if (!cat) return screenWrap(pageHeader("Операции", { left: "back" }), '<div class="hint">Категория не найдена</div>');
+
+  var body = '';
+  if (!st.list.length) {
+    body += '<div class="empty" style="padding:28px 4px"><div class="t" style="font-size:17px">Операций нет</div><div class="m">В этом месяце по категории пока ничего нет.</div></div>';
+  } else {
+    var byDate = {}, dates = [];
+    st.list.forEach(function (t) {
+      if (!byDate[t.date]) { byDate[t.date] = []; dates.push(t.date); }
+      byDate[t.date].push(t);
+    });
+    body += dates.map(function (d) {
+      var items = byDate[d];
+      var dayIncome = items.reduce(function (s, t) { return s + (t.kind === "income" ? (Number(t.amount) || 0) : 0); }, 0);
+      var dayExpense = items.reduce(function (s, t) { return s + (t.kind === "expense" ? (Number(t.amount) || 0) : 0); }, 0);
+      var arrow = items[0].kind === "income" ? "↑" : "↑";
+      var total = FN.round2(items.reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0));
+      return '<div class="day-head2"><div>' + FN.esc(FN.dateHuman(d)) + '</div>' +
+        '<div class="day-sum"><span class="up">' + arrow + ' ' + FN.esc(FN.money(total)) + '</span>' +
+        '<span class="neg">−' + FN.esc(FN.money(total)) + '</span></div></div>' +
+        '<div class="list-card">' + items.map(opRowHtml).join('') + '</div>';
+    }).join('');
+  }
+
+  var bottom = '<div class="ov-bottom"><button class="fab" data-action="quick-add" aria-label="Новая операция">+</button></div>';
+  var header = pageHeader(cat.name, { left: "back", menu: true, sub: FN.monthLabel(ym) });
+  return screenWrap(header, body, bottom);
+}
+
+/* ---------- 5. Баланс ---------- */
 
 function viewBalance() {
   var ym = overviewMonth;
   var totals = FN.monthTotals(ym);
   var net = FN.round2(totals.income - totals.expense);
   var total = FN.totalBalance();
+  var goals = state.goals || [];
+  var saved = FN.goalsTotal();
+  var free = FN.freeBalance();
   var series = FN.balanceSeries(ym);
-  var n = series.length;
-  var todayIdx = null;
-  if (ym === FN.monthKey(FN.todayISO())) todayIdx = Math.min(n - 1, Math.max(0, FN.parseISODate(FN.todayISO()).getDate() - 1));
 
   var body = '';
-  body += '<div class="info-card"><span class="ic">' + ICON.wallet + '</span>' +
-    '<span class="grow"><span class="t">Начальный баланс</span><span class="s" style="display:block">Укажите, сколько у вас денег</span></span>' +
-    '<button class="pill-blue" data-action="open-initial">Задать</button></div>';
+  if (!goals.length) {
+    body += '<div class="info-card"><span class="ic">' + ICON.banknote + '</span>' +
+      '<span class="grow"><span class="t">Накопления</span><span class="s" style="display:block">Отложите на отпуск<br>или ремонт</span></span>' +
+      '<button class="pill-blue" data-action="open-goal-new">Создать</button></div>';
 
-  body += '<div class="stats2">' +
-    '<div class="box"><div class="lbl">Всего</div><div class="val">' + FN.esc(FN.money(total)) + '</div></div>' +
-    '<div class="box"><div class="lbl">За месяц</div><div class="val">' + FN.esc(FN.money(net)) + '</div></div></div>';
+    body += '<div class="stats2"><div class="box"><div class="lbl">Всего</div><div class="val">' + FN.esc(FN.money(total)) + '</div></div>' +
+      '<div class="box"><div class="lbl">За месяц</div><div class="val blue">' + (net >= 0 ? "+" : "−") + FN.esc(FN.money(Math.abs(net))) + '</div></div></div>';
+  } else {
+    var pctFree = total > 0 ? Math.max(0, Math.min(100, free / total * 100)) : (free >= 0 ? 100 : 0);
+    body += '<div class="card bal-top">' +
+      '<div class="bal-cols">' +
+        '<div class="bal-col"><div class="lbl">Свободно</div><div class="val">' + FN.esc(FN.money(free)) + '</div><div class="sub">Тратить или отложить</div></div>' +
+        '<div class="bal-div"></div>' +
+        '<div class="bal-col"><div class="lbl">Всего</div><div class="val">' + FN.esc(FN.money(total)) + '</div><div class="sub"><span class="blue">' + (net >= 0 ? "+" : "−") + FN.esc(FN.money(Math.abs(net))) + '</span> за месяц</div></div>' +
+      '</div>' +
+      '<div class="bal-pct">🧊 ' + FN.pct(pctFree) + '%</div>' +
+      '<div class="prog"><span style="width:' + pctFree.toFixed(1) + '%"></span></div>' +
+      '<div class="bal-sav-head"><span class="st">Накопления</span><span class="cnt">' + FN.esc(FN.money(saved)) + ' из ' + FN.esc(FN.money(total)) + '</span></div>' +
+      '<div class="goal-grid">' + goals.map(function (g) {
+        return '<button class="goal-card" data-action="open-goal" data-id="' + g.id + '">' +
+          '<span class="goal-ic">' + (g.emoji || "💼") + '</span>' +
+          '<span class="goal-txt"><span class="gn">' + FN.esc(g.name) + '</span><span class="ga">' + FN.esc(FN.money(g.amount)) + '</span></span>' +
+          '<span class="cat-stat-chev">' + ICON.chev + '</span></button>';
+      }).join('') + '</div>' +
+      '</div>';
+  }
 
   body += '<div class="card chart-card"><div class="h">История и прогноз</div><div class="cap">Всего на балансе</div>' +
-    chartSvg(series, "#0a84ff", { grid: true, height: 130, todayIndex: todayIdx }) +
-    '<div class="cap" style="margin-top:8px">' + FN.esc(forecastTitle(ym)) + '</div>' +
+    chartSvg(series, "#0a84ff", { grid: true, height: 120, dots: true }) +
+    '<div class="chart-marks"><span class="m-now">Сейчас</span><span class="m-end">' + FN.esc(FN.monthShort(ym).split(" ")[0]) + '</span></div>' +
+    '<div class="h" style="margin-top:10px">' + FN.esc(forecastTitle(ym)) + '</div>' +
     '<div class="cap">По прошлым и предстоящим операциям</div>' +
-    '<div class="row" style="border:0;padding:8px 0 0"><span class="grow" style="font-weight:700">Всего</span>' +
-    '<span class="amount">' + FN.esc(FN.money(forecastBalanceValue(ym))) + '</span></div></div>';
+    (goals.length
+      ? '<div class="forecast-boxes"><div class="fbox"><div class="lbl">Свободно</div><div class="val">' + FN.esc(FN.money(free)) + '</div></div>' +
+        '<div class="fbox"><div class="lbl">Всего</div><div class="val">' + FN.esc(FN.money(total)) + '</div></div></div>'
+      : '<div class="fbox wide"><span class="lbl">Всего</span><span class="val">' + FN.esc(FN.money(total)) + '</span></div>') +
+    '</div>';
+
+  var incomeMonth = totals.income;
+  var typical = incomeMonth > 0 ? FN.round2(Math.max(0, totals.income - totals.expense)) : 0;
+  body += '<div class="card chart-card"><div class="h">Норма сбережений</div><div class="cap">Сколько дохода остаётся</div>' +
+    '<div class="forecast-boxes"><div class="fbox"><div class="lbl">Всего накопили</div><div class="val">' + FN.esc(FN.money(saved)) + '</div></div>' +
+    '<div class="fbox"><div class="lbl">Обычно оставляете</div><div class="val orange">' + (incomeMonth > 0 ? FN.esc(FN.money(typical)) : "—") + '</div></div></div>' +
+    chartSvg(series.map(function () { return 0; }), "#ff9f0a", { grid: true, height: 70 }) + '</div>';
 
   var header = pageHeader("Баланс", { left: "back", menu: true });
   return screenWrap(header, body);
@@ -314,12 +510,7 @@ function forecastTitle(ym) {
   return "Прогноз к " + n + " " + FN.monthShort(ym).split(" ")[0];
 }
 
-function forecastBalanceValue(ym) {
-  /* no future operations by default: end-of-month balance equals the current total balance */
-  return FN.totalBalance();
-}
-
-/* ---------- 4. Бюджет ---------- */
+/* ---------- 6. Бюджет ---------- */
 
 function viewBudget() {
   var today = FN.todayISO();
@@ -329,78 +520,110 @@ function viewBudget() {
   var expCum = FN.cumulative(expDaily);
   var totals = FN.monthTotals(ym);
   var fc = FN.forecastExpense(ym);
-  var day1 = FN.monthLabel(ym).split(" ")[0].toLowerCase();
   var startDay = FN.parseISODate(info.start).getDate();
-  var periodNote = info.period === "week"
-    ? '<div class="cap">Лимит на неделю: ' + FN.esc(FN.money(info.limit)) + ' · осталось ' + FN.esc(FN.money(Math.max(0, info.remaining))) + ' · можно тратить ' + FN.esc(FN.money(info.perDay)) + ' в день</div>'
-    : (info.limit > 0
-      ? '<div class="cap">Лимит на месяц: ' + FN.esc(FN.money(info.limit)) + ' · осталось ' + FN.esc(FN.money(Math.max(0, info.remaining))) + ' · можно тратить ' + FN.esc(FN.money(info.perDay)) + ' в день</div>'
-      : '');
+  var monthShort = FN.monthShort(ym).split(" ")[0];
 
   var body = '';
-  body += '<div class="info-card"><span class="ic">' + ICON.target + '</span>' +
-    '<span class="grow"><span class="t">Лимит трат</span>' +
-    '<span class="s" style="display:block">' + (info.limit > 0 ? periodNote.replace(/^<div class="cap">|<\/div>$/g, '') : 'С лимитом на неделю или месяц видно, сколько можно тратить в день') + '</span></span>' +
-    '<button class="pill-blue" data-action="open-limit">' + (info.limit > 0 ? 'Изменить' : 'Задать') + '</button></div>';
+  if (info.limit <= 0) {
+    body += '<div class="info-card"><span class="ic">' + ICON.target + '</span>' +
+      '<span class="grow"><span class="t">Лимит трат</span>' +
+      '<span class="s" style="display:block">С лимитом на неделю или месяц видно, сколько можно тратить в день</span></span>' +
+      '<button class="pill-blue" data-action="open-limit">Задать</button></div>';
 
-  body += '<div class="stats2">' +
-    '<div class="box"><div class="lbl">Потрачено</div><div class="val">' + FN.esc(FN.money(totals.expense)) + '</div><div class="lbl">с ' + startDay + ' ' + FN.monthShort(ym).split(" ")[0] + '</div></div>' +
-    '<div class="box"><div class="lbl">Потрачено</div><div class="val">' + FN.esc(FN.money(FN.spentOn(today))) + '</div><div class="lbl">Сегодня</div></div></div>';
+    body += '<div class="stats2"><div class="box"><div class="lbl">Потрачено</div><div class="val">' + FN.esc(FN.money(totals.expense)) + '</div><div class="lbl">с ' + startDay + ' ' + monthShort + '</div></div>' +
+      '<div class="box"><div class="lbl">Потрачено</div><div class="val">' + FN.esc(FN.money(FN.spentOn(today))) + '</div><div class="lbl">Сегодня</div></div></div>';
+  } else {
+    var spentPct = info.limit > 0 ? Math.max(0, Math.min(100, info.spentPeriod / info.limit * 100)) : 0;
+    var leftPct = Math.max(0, 100 - spentPct);
+    var endDay = FN.parseISODate(info.end).getDate();
+    var endLabel = info.period === "week" ? ("до " + FN.dateShort(info.end)) : ("до " + endDay + " " + monthShort);
+    body += '<div class="card bal-top">' +
+      '<div class="stats2 bare"><div class="box"><div class="lbl">Осталось</div><div class="val">' + FN.esc(FN.money(Math.max(0, info.remaining))) + '</div><div class="lbl">из ' + FN.esc(FN.money(info.limit)) + ' ' + FN.esc(endLabel) + '</div></div>' +
+      '<div class="box"><div class="lbl">В день</div><div class="val">' + FN.esc(FN.money(info.perDay)) + '</div><div class="lbl">Можно тратить</div></div></div>' +
+      '<div class="bud-pcts"><span>↑ ' + FN.pct(spentPct) + '%</span><span>🧊 ' + FN.pct(leftPct) + '%</span></div>' +
+      '<div class="prog"><span style="width:' + spentPct.toFixed(1) + '%"></span></div>' +
+      '</div>';
+
+    var spent = FN.spentByCategory(ym);
+    var list = state.categories.filter(function (c) { return c.kind === "expense"; })
+      .map(function (c) { return { c: c, amount: spent[c.id] || 0 }; })
+      .filter(function (x) { return x.amount > 0; })
+      .sort(function (a, b) { return b.amount - a.amount; });
+    if (list.length) {
+      body += '<div class="bud-where"><b>Куда уходит</b> <span>' + FN.esc(FN.money(info.spentPeriod)) + ' из ' + FN.esc(FN.money(info.limit)) + '</span></div>';
+      body += '<div class="cat-grid">' + list.map(function (x) {
+        var share = info.limit > 0 ? x.amount / info.limit * 100 : 0;
+        return '<button class="cat-stat" data-action="open-category" data-id="' + x.c.id + '">' +
+          ringHtml(share, "#8e8e93", x.c.icon, 46) +
+          '<span class="cat-stat-body"><span class="cat-stat-name">' + FN.esc(x.c.name) + '</span>' +
+          '<span class="cat-stat-amount">' + FN.esc(FN.money(x.amount)) + '</span>' +
+          '<span class="cat-stat-sub">от лимита · ' + FN.pct(share) + '%</span></span>' +
+          '<span class="cat-stat-chev">' + ICON.chev + '</span></button>';
+      }).join('') + '</div>';
+    }
+    body += '<div class="lim-edit"><button class="pill-btn" data-action="open-limit">Изменить лимит</button></div>';
+  }
 
   body += '<div class="card chart-card"><div class="h">Траты и прогноз</div><div class="cap">' + FN.esc(FN.monthLabel(ym)) + '</div>' +
-    chartSvg(expCum, "#0a84ff", { grid: true, height: 130, todayIndex: Math.min(expCum.length - 1, Math.max(0, FN.parseISODate(today).getDate() - 1)) }) +
-    '<div class="cap" style="margin-top:8px">' + FN.esc(forecastTitle(ym)) + '</div>' +
+    chartSvg(expCum, "#0a84ff", { grid: true, height: 120, dots: true, limit: info.limit > 0 ? info.limit : null }) +
+    '<div class="h" style="margin-top:10px">' + FN.esc(forecastTitle(ym)) + '</div>' +
     '<div class="cap">По прошлым и предстоящим операциям</div>' +
-    '<div class="row" style="border:0;padding:8px 0 0"><span class="grow" style="font-weight:700">Потратите</span>' +
-    '<span class="amount">' + FN.esc(FN.money(fc)) + '</span></div></div>';
+    (info.limit > 0
+      ? '<div class="forecast-boxes"><div class="fbox"><div class="lbl">Потратите</div><div class="val">' + FN.esc(FN.money(fc)) + '</div></div>' +
+        '<div class="fbox"><div class="lbl">Останется</div><div class="val">' + FN.esc(FN.money(Math.max(0, info.limit - fc))) + '</div></div></div>'
+      : '<div class="fbox wide"><span class="lbl">Потратите</span><span class="val">' + FN.esc(FN.money(fc)) + '</span></div>') +
+    '</div>';
 
   var header = pageHeader("Бюджет", { left: "back", menu: true });
   return screenWrap(header, body);
 }
 
-/* ---------- 5. Операции (все) ---------- */
+/* ---------- 7. Операции (все) ---------- */
 
 function viewOperations() {
   var ym = overviewMonth;
-  var totals = FN.monthTotals(ym);
+  var q = String(ui.opsSearch || "").trim().toLowerCase();
   var list = sortedTransactionsDesc(state.transactions.filter(function (t) { return FN.monthKey(t.date) === ym; }));
-  var net = FN.round2(totals.income - totals.expense);
+  if (q) {
+    list = list.filter(function (t) {
+      var cat = FN.categoryById(t.categoryId);
+      var name = (cat ? cat.name : "") + " " + (t.subcategory || "") + " " + (t.note || "");
+      return name.toLowerCase().indexOf(q) !== -1;
+    });
+  }
 
   var body = '';
-  body += '<div class="month-nav" style="margin-bottom:2px">' +
-    '<button data-action="ov-month" data-delta="-1" aria-label="Предыдущий месяц">‹</button>' +
-    '<span class="label">' + FN.esc(FN.monthLabel(ym)) + '</span>' +
-    '<button data-action="ov-month" data-delta="1" aria-label="Следующий месяц">›</button></div>';
-
-  body += '<div class="stats2">' +
-    '<div class="box"><div class="lbl">Расходы</div><div class="val">' + FN.esc(FN.money(totals.expense)) + '</div></div>' +
-    '<div class="box"><div class="lbl">Доходы</div><div class="val">' + FN.esc(FN.money(totals.income)) + '</div></div>' +
-    '<div class="box"><div class="lbl">Итог</div><div class="val">' + FN.esc(FN.money(net)) + '</div></div></div>';
-
   if (!list.length) {
-    body += '<div class="card"><div class="empty" style="padding:14px 4px"><div class="t" style="font-size:16px">В этом месяце операций нет</div>' +
-      '<div class="m">Нажмите «+» на главном экране, чтобы добавить расход или доход.</div></div></div>';
+    body += '<div class="empty" style="padding:28px 4px"><div class="t" style="font-size:17px">' + (q ? "Ничего не найдено" : "В этом месяце операций нет") + '</div>' +
+      '<div class="m">' + (q ? "Попробуйте изменить запрос." : "Нажмите «+», чтобы добавить расход или доход.") + '</div></div>';
   } else {
-    var byDate = {};
-    var dates = [];
+    var byDate = {}, dates = [];
     list.forEach(function (t) {
       if (!byDate[t.date]) { byDate[t.date] = []; dates.push(t.date); }
       byDate[t.date].push(t);
     });
     body += dates.map(function (d) {
       var items = byDate[d];
-      var dayNet = items.reduce(function (s, t) { return s + (t.kind === "income" ? (Number(t.amount) || 0) : -(Number(t.amount) || 0)); }, 0);
-      return '<div class="day-group"><div class="day-head"><span>' + FN.esc(FN.dateHuman(d)) + '</span><span>' +
-        (dayNet >= 0 ? '+ ' : '− ') + FN.esc(FN.money(Math.abs(dayNet))) + '</span></div>' +
-        '<div class="card" style="padding:4px 14px">' + items.map(opRowHtml).join('') + '</div></div>';
+      var dayInc = items.reduce(function (s, t) { return s + (t.kind === "income" ? (Number(t.amount) || 0) : 0); }, 0);
+      var dayExp = items.reduce(function (s, t) { return s + (t.kind === "expense" ? (Number(t.amount) || 0) : 0); }, 0);
+      var dayNet = FN.round2(dayInc - dayExp);
+      return '<div class="day-head2"><div>' + FN.esc(FN.dateHuman(d)) + '</div>' +
+        '<div class="day-sum"><span class="up">↓ ' + FN.esc(FN.money(dayInc)) + '</span>' +
+        '<span>↑ ' + FN.esc(FN.money(dayExp)) + '</span>' +
+        '<span class="net">' + (dayNet >= 0 ? "+" : "−") + FN.esc(FN.money(Math.abs(dayNet))) + '</span></div></div>' +
+        '<div class="list-card">' + items.map(opRowHtml).join('') + '</div>';
     }).join('');
   }
 
+  var bottom = '<div class="ov-bottom"><div class="ops-bottom">' +
+    '<div class="ops-search">' + ICON.search + '<input id="ops-search" autocomplete="off" placeholder="Поиск" value="' + FN.esc(ui.opsSearch || "") + '"></div>' +
+    '<button class="fab inline-fab" data-action="quick-add" aria-label="Новая операция">+</button></div></div>';
+
   var header = pageHeader("Операции", { left: "back", menu: true });
-  return screenWrap(header, body);
+  return screenWrap(header, body, bottom);
 }
 
-/* ---------- 6. Настройки ---------- */
+/* ---------- 8. Настройки ---------- */
 
 function viewSettings() {
   var body = '';
