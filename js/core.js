@@ -18,25 +18,74 @@
 
   function defaultCategories() {
     return [
-      { id: "c-food", name: "Продукты", kind: "expense", icon: "🛒", colorIndex: 0 },
-      { id: "c-cafe", name: "Кафе и рестораны", kind: "expense", icon: "🍽", colorIndex: 1 },
-      { id: "c-transport", name: "Транспорт", kind: "expense", icon: "🚌", colorIndex: 2 },
-      { id: "c-home", name: "Жильё", kind: "expense", icon: "🏠", colorIndex: 3 },
-      { id: "c-comm", name: "Связь и интернет", kind: "expense", icon: "📱", colorIndex: 4 },
-      { id: "c-health", name: "Здоровье", kind: "expense", icon: "💊", colorIndex: 5 },
-      { id: "c-shopping", name: "Покупки", kind: "expense", icon: "🛍", colorIndex: 6 },
-      { id: "c-fun", name: "Развлечения", kind: "expense", icon: "🎬", colorIndex: 7 },
-      { id: "c-gifts", name: "Подарки", kind: "expense", icon: "🎁", colorIndex: 1 },
-      { id: "c-other", name: "Прочее", kind: "expense", icon: "📦", colorIndex: 4 },
-      { id: "i-salary", name: "Зарплата", kind: "income", icon: "💼", colorIndex: 0 },
-      { id: "i-advance", name: "Аванс", kind: "income", icon: "💵", colorIndex: 3 },
-      { id: "i-gift", name: "Подарок", kind: "income", icon: "🎁", colorIndex: 5 },
-      { id: "i-other", name: "Прочее", kind: "income", icon: "💰", colorIndex: 1 }
+      { id: "c-food", name: "Продукты", kind: "expense", icon: "🛒", colorIndex: 0, subs: [] },
+      { id: "c-cafe", name: "Еда вне дома", kind: "expense", icon: "🍽", colorIndex: 1, subs: ["Рестораны", "Кафе", "Фастфуд", "Доставка"] },
+      { id: "c-transport", name: "Транспорт", kind: "expense", icon: "🚌", colorIndex: 2, subs: ["Проезд", "Такси", "Каршеринг", "Бензин"] },
+      { id: "c-shopping", name: "Покупки", kind: "expense", icon: "🛍", colorIndex: 6, subs: ["Одежда и обувь", "Техника", "Дом и уют"] },
+      { id: "c-home", name: "Дом", kind: "expense", icon: "🏠", colorIndex: 3, subs: ["Аренда и ипотека", "Коммунальные", "Ремонт", "Мебель", "Быт"] },
+      { id: "c-comm", name: "Связь и подписки", kind: "expense", icon: "📱", colorIndex: 4, subs: ["Телефон", "Интернет", "Стриминги", "Приложения"] },
+      { id: "c-health", name: "Здоровье", kind: "expense", icon: "💊", colorIndex: 5, subs: ["Аптека", "Врачи", "Спорт"] },
+      { id: "c-beauty", name: "Красота и уход", kind: "expense", icon: "🧴", colorIndex: 2, subs: [] },
+      { id: "c-fun", name: "Развлечения", kind: "expense", icon: "🎬", colorIndex: 7, subs: ["Кино", "Концерты и музеи", "Игры", "Хобби"] },
+      { id: "c-travel", name: "Путешествия", kind: "expense", icon: "✈️", colorIndex: 1, subs: ["Авиабилеты", "Поезда и автобусы", "Отели", "Экскурсии"] },
+      { id: "c-education", name: "Образование", kind: "expense", icon: "🎓", colorIndex: 3, subs: [] },
+      { id: "c-kids", name: "Дети", kind: "expense", icon: "🧸", colorIndex: 5, subs: [] },
+      { id: "c-pets", name: "Питомцы", kind: "expense", icon: "🐾", colorIndex: 6, subs: [] },
+      { id: "c-gifts", name: "Подарки", kind: "expense", icon: "🎁", colorIndex: 1, subs: [] },
+      { id: "c-finance", name: "Финансы", kind: "expense", icon: "🏦", colorIndex: 4, subs: ["Комиссии", "Кредиты", "Налоги", "Страховка"] },
+      { id: "c-other", name: "Другое", kind: "expense", icon: "⋯", colorIndex: 7, subs: [] },
+      { id: "i-salary", name: "Зарплата", kind: "income", icon: "💵", colorIndex: 0, subs: [] },
+      { id: "i-advance", name: "Подработка", kind: "income", icon: "💼", colorIndex: 3, subs: [] },
+      { id: "i-percent", name: "Проценты и дивиденды", kind: "income", icon: "📈", colorIndex: 1, subs: [] },
+      { id: "i-cashback", name: "Возвраты и кэшбэк", kind: "income", icon: "↩️", colorIndex: 2, subs: [] },
+      { id: "i-other", name: "Другое", kind: "income", icon: "⋯", colorIndex: 4, subs: [] }
     ];
+  }
+
+  var V1_DEFAULT_NAMES = {
+    "expense|продукты": 1, "expense|кафе и рестораны": 1, "expense|транспорт": 1, "expense|жильё": 1,
+    "expense|связь и интернет": 1, "expense|здоровье": 1, "expense|покупки": 1, "expense|развлечения": 1,
+    "expense|подарки": 1, "expense|прочее": 1, "income|зарплата": 1, "income|аванс": 1,
+    "income|подарок": 1, "income|прочее": 1
+  };
+
+  /* Upgrades stored data from the first version (flat categories) to the second version
+     (categories with subcategories). Custom categories and operations are preserved. */
+  function migrate(parsed) {
+    var version = Number(parsed.schemaVersion) || 1;
+    if (version < 2) {
+      var defs = defaultCategories();
+      var defKeys = {};
+      defs.forEach(function (c) { defKeys[c.kind + "|" + c.name.toLowerCase()] = 1; });
+      var oldCats = parsed.categories || [];
+      oldCats.forEach(function (c) {
+        var key = (c.kind || "expense") + "|" + String(c.name || "").toLowerCase();
+        if (!V1_DEFAULT_NAMES[key] && !defKeys[key]) {
+          defs.push({ id: c.id || uid(), name: c.name, kind: c.kind || "expense", icon: c.icon || "📦", colorIndex: c.colorIndex || 0, subs: [] });
+          defKeys[key] = 1;
+        }
+      });
+      parsed.categories = defs;
+      var ids = {};
+      defs.forEach(function (c) { ids[c.id] = 1; });
+      (parsed.transactions || []).forEach(function (t) {
+        if (!ids[t.categoryId]) t.categoryId = t.kind === "income" ? "i-other" : "c-other";
+        if (t.subcategory === undefined) t.subcategory = "";
+      });
+      (parsed.planned || []).forEach(function (p) {
+        if (!ids[p.categoryId]) p.categoryId = "c-other";
+      });
+      parsed.schemaVersion = 2;
+    }
+    (parsed.categories || []).forEach(function (c) {
+      if (!Array.isArray(c.subs)) c.subs = [];
+    });
+    return parsed;
   }
 
   function defaultState() {
     return {
+      schemaVersion: 2,
       accounts: [{ id: "acc-card", name: "Карта", type: "card", balance: 0, colorIndex: 0 }],
       categories: defaultCategories(),
       transactions: [],
@@ -58,7 +107,7 @@
         if (parsed.settings.currency === undefined) parsed.settings.currency = "RUB";
         if (parsed.settings.reserve === undefined) parsed.settings.reserve = 0;
         if (parsed.settings.salaryDay === undefined) parsed.settings.salaryDay = 10;
-        return parsed;
+        return migrate(parsed);
       }
     } catch (e) { /* corrupted storage: start fresh */ }
     return defaultState();
@@ -81,6 +130,16 @@
   function pct(v) {
     var r = Math.round((Number(v) || 0) * 10) / 10;
     return Math.abs(r - Math.round(r)) < 0.0001 ? String(Math.round(r)) : r.toFixed(1).replace(".", ",");
+  }
+
+  /* Currency symbol for the amount field: "₽", "$", "€" and so on. */
+  function currencySymbol() {
+    var code = (state.settings && state.settings.currency) || "RUB";
+    try {
+      var parts = new Intl.NumberFormat("ru-RU", { style: "currency", currency: code }).formatToParts(0);
+      for (var i = 0; i < parts.length; i++) if (parts[i].type === "currency") return parts[i].value;
+    } catch (e) {}
+    return "₽";
   }
 
   function parseAmount(str) {
@@ -302,6 +361,7 @@
     STORAGE_KEY: STORAGE_KEY, CURRENCIES: CURRENCIES, PALETTE: PALETTE,
     ACCOUNT_TYPES: ACCOUNT_TYPES, EMOJI_SET: EMOJI_SET, MONTH_NAMES: MONTH_NAMES,
     state: loadState(), saveState: saveState, uid: uid, round2: round2, money: money, pct: pct,
+    currencySymbol: currencySymbol,
     parseAmount: parseAmount, calc: calc, esc: esc, plural: plural, colorFor: colorFor,
     isoFromDate: isoFromDate, parseISODate: parseISODate, todayISO: todayISO, addMonthsISO: addMonthsISO,
     daysUntil: daysUntil, monthKey: monthKey, monthLabel: monthLabel, monthShort: monthShort,

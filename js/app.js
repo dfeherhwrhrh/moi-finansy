@@ -5,7 +5,7 @@ var opsMonth = FN.monthKey(FN.todayISO());
 var opsFilter = "all";
 var opsSearch = "";
 var reportsMonth = FN.monthKey(FN.todayISO());
-var ui = { modal: null, tx: null, account: null, planned: null, goal: null, goalMoney: null, catDraft: null };
+var ui = { modal: null, tx: null, account: null, planned: null, goal: null, goalMoney: null, catDraft: null, catReturnTx: false };
 
 var TITLES = { home: "Главная", operations: "Операции", budgets: "Бюджеты", accounts: "Счета", reports: "Отчёты" };
 
@@ -43,8 +43,8 @@ function renderModal() {
   var m = ui.modal;
   if (!m) { root.innerHTML = ""; return; }
   var inner = "";
-  if (m.type === "tx") inner = txSheet();
-  else if (m.type === "account") inner = accountSheet();
+  if (m.type === "tx") { root.innerHTML = txScreenHtml(); return; }
+  if (m.type === "account") inner = accountSheet();
   else if (m.type === "planned") inner = plannedSheet();
   else if (m.type === "goal") inner = goalSheet();
   else if (m.type === "goalMoney") inner = goalMoneySheet();
@@ -69,70 +69,187 @@ function onboardingHTML() {
     '<div class="onb-note">Все данные хранятся только на этом устройстве. Бесплатно, без подписок.</div></div></div>';
 }
 
-/* ---------- Transaction sheet ---------- */
+/* ---------- New operation screen (amount + keypad, category picker, account picker) ---------- */
 
 function defaultTx(kind) {
-  var firstCat = state.categories.filter(function (c) { return c.kind === kind; })[0];
   var firstAcc = state.accounts[0];
   return {
-    editingId: null, kind: kind, amountText: "", note: "", date: FN.todayISO(),
-    categoryId: firstCat ? firstCat.id : "", accountId: firstAcc ? firstAcc.id : ""
+    editingId: null, kind: kind === "income" ? "income" : "expense", expr: "", note: "", noteOpen: false,
+    date: FN.todayISO(), categoryId: "", subcategory: "", accountId: firstAcc ? firstAcc.id : "",
+    accountTouched: false, repeat: false, screen: "amount", catSearch: "", error: "", tip: ""
   };
 }
 
-function txSheet() {
-  var d = ui.tx;
-  var cats = state.categories.filter(function (c) { return c.kind === d.kind; });
-  var catCells = cats.map(function (c) {
-    return '<button class="cat-cell' + (c.id === d.categoryId ? " active" : "") + '" data-action="tx-cat" data-id="' + c.id + '">' +
-      '<span class="ic">' + c.icon + '</span><span class="nm">' + FN.esc(c.name) + '</span></button>';
-  }).join("");
-  var accOpts = state.accounts.map(function (a) {
-    return '<option value="' + a.id + '"' + (a.id === d.accountId ? " selected" : "") + '>' + FN.esc(a.name) + '</option>';
-  }).join("");
-  var calcPreview = "";
-  var val = FN.calc(d.amountText);
-  if (d.amountText && /[+\-*/()]/.test(d.amountText) && val !== null) calcPreview = "= " + FN.money(val);
-  return '<div class="sheet"><h2>' + (d.editingId ? "Редактирование операции" : (d.kind === "income" ? "Новый доход" : "Новый расход")) + '</h2>' +
-    '<div class="seg ' + d.kind + '"><button data-action="tx-kind" data-kind="expense" class="' + (d.kind === "expense" ? "active" : "") + '">Расход</button>' +
-    '<button data-action="tx-kind" data-kind="income" class="' + (d.kind === "income" ? "active" : "") + '">Доход</button></div>' +
-    '<input id="tx-amount" class="input amount-input" inputmode="decimal" autocomplete="off" placeholder="0" value="' + FN.esc(d.amountText) + '" aria-label="Сумма">' +
-    '<div class="calc-hint" id="tx-calc">' + FN.esc(calcPreview) + '</div>' +
-    '<div class="field"><label>Категория</label>' +
-    (cats.length ? '<div class="cat-grid">' + catCells + '</div>' : '<div class="hint">Нет категорий для этого типа. Добавьте их в настройках.</div>') + '</div>' +
-    (state.accounts.length
-      ? '<div class="field"><label for="tx-account">Счёт</label><select id="tx-account" class="input">' + accOpts + '</select></div>'
-      : '<div class="banner err">Нет счетов. Добавьте счёт на вкладке «Счета».</div>') +
-    '<div class="two"><div class="field"><label for="tx-date">Дата</label><input id="tx-date" type="date" class="input" value="' + FN.esc(d.date) + '"></div>' +
-    '<div class="field"><label for="tx-note">Заметка</label><input id="tx-note" class="input" autocomplete="off" placeholder="Необязательно" value="' + FN.esc(d.note) + '"></div></div>' +
-    '<div class="modal-error" id="modal-error"></div>' +
-    '<div class="sheet-actions"><button class="btn" data-action="close-modal">Отмена</button><button class="btn primary" data-action="save-tx">Сохранить</button></div>' +
-    (d.editingId ? '<button class="btn danger full" data-action="ask-delete-tx">Удалить операцию</button>' : '') + '</div>';
+function txScreenHtml() {
+  if (ui.tx.screen === "category") return txCategoryScreen();
+  if (ui.tx.screen === "account") return txAccountScreen();
+  return txAmountScreen();
 }
 
-function syncTxFromDom() {
+function opAmountText(expr) {
+  if (!expr) return "0";
+  if (/^[0-9.]+$/.test(expr)) {
+    var parts = expr.split(".");
+    var intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+    return intPart + (parts.length > 1 ? "." + parts[1] : "");
+  }
+  return expr.replace(/\*/g, "×").replace(/\//g, "÷").replace(/-/g, "−");
+}
+
+function txDateLabel(d) {
+  if (d.date === FN.todayISO()) {
+    var now = new Date();
+    return "Сегодня в " + FN.pad2(now.getHours()) + ":" + FN.pad2(now.getMinutes());
+  }
+  return FN.dateShort(d.date);
+}
+
+function txDestLabel(d) {
+  var cat = FN.categoryById(d.categoryId);
+  if (!cat) return "Не выбрано";
+  return cat.name + (d.subcategory ? " · " + d.subcategory : "");
+}
+
+function txAmountScreen() {
+  var d = ui.tx;
+  var cat = FN.categoryById(d.categoryId);
+  var symbol = FN.currencySymbol();
+  var amountText = opAmountText(d.expr);
+  var hasOp = /[+\-*/()]/.test(d.expr || "");
+  var preview = "";
+  if (hasOp) {
+    var v = FN.calc(d.expr);
+    preview = v !== null ? "= " + FN.money(v) : "Проверьте выражение";
+  }
+  if (!preview && d.tip) preview = d.tip;
+  var destIcon = cat ? cat.icon : "🏷";
+  var acc = FN.accountById(d.accountId);
+  var noteHtml = (d.noteOpen || d.note)
+    ? '<input id="tx-note-input" class="input op-note" autocomplete="off" placeholder="Заметка" value="' + FN.esc(d.note) + '">'
+    : "";
+  var keys = [["1", "1"], ["2", "2"], ["3", "3"], ["+", "+"], ["4", "4"], ["5", "5"], ["6", "6"], ["-", "−"], ["7", "7"], ["8", "8"], ["9", "9"], ["*", "×"], [".", "."], ["0", "0"], ["back", "⌫"], ["/", "÷"]];
+  var keypad = keys.map(function (k) {
+    var isOp = "+−×÷".indexOf(k[1]) !== -1;
+    var cls = "kp" + (isOp ? " op" : "") + (k[0] === "back" ? " back" : "");
+    var label = k[0] === "back" ? ICON.backspace : k[1];
+    var aria = k[0] === "back" ? "Стереть" : k[1];
+    return '<button class="' + cls + '" data-action="kp" data-key="' + k[0] + '" aria-label="' + aria + '">' + label + '</button>';
+  }).join("");
+  return '<div class="op-screen">' +
+    '<div class="op-head">' +
+      '<button class="round-btn" data-action="close-modal" aria-label="Закрыть">' + ICON.x + '</button>' +
+      '<div class="op-title"><h2>' + (d.editingId ? "Операция" : "Новая операция") + '</h2>' +
+        '<label class="op-date">' + ICON.calendar + ' <span>' + FN.esc(txDateLabel(d)) + '</span>' +
+        '<input id="tx-date" type="date" value="' + FN.esc(d.date) + '" aria-label="Дата операции"></label></div>' +
+      '<button class="round-btn" data-action="tx-more" aria-label="Ещё">•••</button>' +
+    '</div>' +
+    '<div class="op-amount-wrap">' +
+      '<div class="op-amount' + (d.expr ? "" : " zero") + '"><span class="op-num">' + FN.esc(amountText) + '</span><span class="op-cur">' + FN.esc(symbol) + '</span></div>' +
+      '<div class="op-preview" id="tx-calc">' + FN.esc(preview) + '</div>' +
+      '<div class="op-error" id="tx-error">' + FN.esc(d.error || "") + '</div>' +
+    '</div>' +
+    '<div class="op-panel">' +
+      '<button class="op-dest" data-action="tx-open-category">' +
+        '<span class="op-dest-icon">' + destIcon + '</span>' +
+        '<span class="grow"><span class="op-dest-title">Назначение</span><span class="op-dest-sub">' + FN.esc(txDestLabel(d)) + '</span></span>' +
+        '<span class="op-chev">›</span>' +
+      '</button>' + noteHtml +
+      '<div class="op-tools">' +
+        '<button class="tool-btn' + (d.note ? " active" : "") + '" data-action="tx-toggle-note" aria-label="Заметка">' + ICON.comment + '</button>' +
+        '<button class="tool-btn' + (d.accountTouched ? " active" : "") + '" data-action="tx-open-account" aria-label="Счёт' + (acc ? ": " + FN.esc(acc.name) : "") + '">' + ICON.tag + '</button>' +
+        '<button class="tool-btn' + (d.repeat ? " active" : "") + '" data-action="tx-toggle-repeat" aria-label="Повторять ежемесячно">' + ICON.repeatSvg + '</button>' +
+        '<button class="tool-done" data-action="save-tx">Готово</button>' +
+      '</div>' +
+      '<div class="keypad">' + keypad + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function pickListHtml() {
+  var q = String(ui.tx.catSearch || "").trim().toLowerCase();
+  function card(c) {
+    var subs = c.subs || [];
+    var hit = !q || c.name.toLowerCase().indexOf(q) !== -1 || subs.some(function (s) { return s.toLowerCase().indexOf(q) !== -1; });
+    if (!hit) return "";
+    var selected = ui.tx.categoryId === c.id && !ui.tx.subcategory;
+    var chips = subs.map(function (s) {
+      var active = ui.tx.categoryId === c.id && ui.tx.subcategory === s;
+      return '<button class="sub-chip' + (active ? " active" : "") + '" data-action="pick-cat" data-id="' + c.id + '" data-sub="' + FN.esc(s) + '">' + FN.esc(s) + '</button>';
+    }).join("");
+    return '<div class="cat-card' + (selected ? " selected" : "") + '">' +
+      '<button class="cat-main" data-action="pick-cat" data-id="' + c.id + '" data-sub="">' +
+        '<span class="cat-ic">' + c.icon + '</span>' +
+        '<span class="grow"><span class="cat-name">' + FN.esc(c.name) + '</span><span class="cat-sub">' + (subs.length ? "Подкатегории: " + subs.length : "Без подкатегорий") + '</span></span>' +
+        '<span class="pick-pill ' + c.kind + '">Выбрать</span>' +
+      '</button>' +
+      (subs.length ? '<div class="sub-row"><span class="sub-arrow">↳</span><div class="sub-chips">' + chips + '</div></div>' : '') +
+    '</div>';
+  }
+  var inc = state.categories.filter(function (c) { return c.kind === "income"; }).map(card).join("");
+  var exp = state.categories.filter(function (c) { return c.kind === "expense"; }).map(card).join("");
+  if (!inc && !exp) return '<div class="hint center" style="padding:24px">Ничего не найдено</div>';
+  return (inc ? '<div class="pick-head">Доход</div>' + inc : '') + (exp ? '<div class="pick-head">Расход</div>' + exp : '');
+}
+
+function txCategoryScreen() {
+  return '<div class="op-screen pick-screen">' +
+    '<div class="op-head">' +
+      '<button class="round-btn" data-action="tx-back-to-amount" aria-label="Назад">' + ICON.back + '</button>' +
+      '<div class="op-title"><h2>Назначение</h2></div>' +
+      '<button class="round-btn" data-action="open-categories" aria-label="Категории">•••</button>' +
+    '</div>' +
+    '<div class="pick-list" id="pick-list">' + pickListHtml() + '</div>' +
+    '<div class="pick-search">' + ICON.search + '<input id="cat-search" autocomplete="off" placeholder="Поиск" value="' + FN.esc(ui.tx.catSearch || "") + '"></div>' +
+  '</div>';
+}
+
+function txAccountScreen() {
+  var rows = state.accounts.map(function (a) {
+    var active = a.id === ui.tx.accountId;
+    return '<div class="cat-card' + (active ? " selected" : "") + '"><button class="cat-main" data-action="pick-account" data-id="' + a.id + '">' +
+      '<span class="cat-ic">' + accountIcon(a.type) + '</span>' +
+      '<span class="grow"><span class="cat-name">' + FN.esc(a.name) + '</span><span class="cat-sub">' + FN.esc(FN.money(a.balance)) + '</span></span>' +
+      (active ? '<span class="pick-pill income">Выбран</span>' : '<span class="pick-pill expense">Выбрать</span>') +
+      '</button></div>';
+  }).join("");
+  if (!state.accounts.length) rows = '<div class="hint center" style="padding:24px">Счетов нет. Добавьте счёт на вкладке «Счета».</div>';
+  return '<div class="op-screen pick-screen">' +
+    '<div class="op-head">' +
+      '<button class="round-btn" data-action="tx-back-to-amount" aria-label="Назад">' + ICON.back + '</button>' +
+      '<div class="op-title"><h2>Счёт</h2></div>' +
+      '<span style="width:42px;flex:0 0 auto"></span>' +
+    '</div>' +
+    '<div class="pick-list">' + rows + '</div>' +
+  '</div>';
+}
+
+function keypadPress(key) {
   var d = ui.tx;
   if (!d) return;
-  var amount = document.getElementById("tx-amount");
-  if (amount) d.amountText = amount.value;
-  var acc = document.getElementById("tx-account");
-  if (acc) d.accountId = acc.value;
-  var date = document.getElementById("tx-date");
-  if (date) d.date = date.value;
-  var note = document.getElementById("tx-note");
-  if (note) d.note = note.value;
-}
-
-function updateTxCalc() {
-  var node = document.getElementById("tx-calc");
-  if (!node || !ui.tx) return;
-  var text = ui.tx.amountText || "";
-  var val = FN.calc(text);
-  if (text && /[+\-*/()]/.test(text)) {
-    node.textContent = val !== null ? "= " + FN.money(val) : "Проверьте выражение";
+  var e = d.expr || "";
+  var isOp = function (ch) { return "+-*/".indexOf(ch) !== -1; };
+  if (key === "back") {
+    e = e.slice(0, -1);
+  } else if (key === ".") {
+    var lastDot = e.split(/[+\-*/]/).pop();
+    if (lastDot.indexOf(".") === -1) e += lastDot === "" ? "0." : ".";
+  } else if (isOp(key)) {
+    if (e === "") {
+      if (key === "-") e = "-";
+    } else if (isOp(e.slice(-1))) {
+      e = e.slice(0, -1) + key;
+    } else {
+      e += key;
+    }
   } else {
-    node.textContent = "";
+    var last = e.split(/[+\-*/]/).pop();
+    if (last === "0" && e.length > 0) e = e.slice(0, -1) + key;
+    else if (e.length < 18) e += key;
   }
+  d.expr = e;
+  d.error = "";
+  d.tip = "";
+  renderModal();
 }
 
 function applyTxToBalance(tx, sign) {
@@ -145,36 +262,41 @@ function applyTxToBalance(tx, sign) {
 function saveTx() {
   var d = ui.tx;
   if (!d) return;
-  syncTxFromDom();
-  var amount = FN.calc(d.amountText);
-  if (amount === null || amount <= 0) return modalError("Введите сумму больше нуля");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return modalError("Укажите дату операции");
+  var amount = FN.calc(d.expr);
+  if (amount === null || amount <= 0) { d.error = "Введите сумму больше нуля"; renderModal(); return; }
   var cat = FN.categoryById(d.categoryId);
-  if (!cat || cat.kind !== d.kind) {
-    cat = state.categories.filter(function (c) { return c.kind === d.kind; })[0];
-    if (!cat) return modalError("Добавьте хотя бы одну категорию в настройках");
-    d.categoryId = cat.id;
-  }
-  var acc = FN.accountById(d.accountId);
-  if (!acc) return modalError("Сначала добавьте счёт на вкладке «Счета»");
+  if (!cat) { d.error = ""; d.screen = "category"; renderModal(); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) d.date = FN.todayISO();
+  var acc = FN.accountById(d.accountId) || state.accounts[0];
+  if (!acc) { d.error = "Нет счетов. Добавьте счёт на вкладке «Счета»."; renderModal(); return; }
+  d.accountId = acc.id;
   var rounded = FN.round2(amount);
   var note = String(d.note || "").trim();
+  var kind = cat.kind === "income" ? "income" : "expense";
+  var sub = d.subcategory || "";
 
   if (d.editingId) {
     var old = findById(state.transactions, d.editingId);
     if (old) {
       applyTxToBalance(old, -1);
-      old.kind = d.kind; old.amount = rounded; old.categoryId = d.categoryId;
-      old.accountId = d.accountId; old.date = d.date; old.note = note;
+      old.kind = kind; old.amount = rounded; old.categoryId = cat.id; old.subcategory = sub;
+      old.accountId = acc.id; old.date = d.date; old.note = note;
       applyTxToBalance(old, 1);
     }
   } else {
     var tx = {
-      id: FN.uid(), kind: d.kind, amount: rounded, categoryId: d.categoryId,
-      accountId: d.accountId, date: d.date, note: note, createdAt: new Date().toISOString()
+      id: FN.uid(), kind: kind, amount: rounded, categoryId: cat.id, subcategory: sub,
+      accountId: acc.id, date: d.date, note: note, createdAt: new Date().toISOString()
     };
     state.transactions.push(tx);
     applyTxToBalance(tx, 1);
+    if (d.repeat) {
+      state.planned.push({
+        id: FN.uid(), name: note || cat.name + (sub ? " · " + sub : ""), amount: rounded,
+        nextDate: FN.addMonthsISO(d.date, 1), repeat: true, categoryId: cat.id, accountId: acc.id,
+        createdAt: new Date().toISOString()
+      });
+    }
   }
   FN.saveState();
   closeModal();
@@ -399,7 +521,7 @@ function categoriesSheet() {
     '<div class="field"><label>Значок</label><div class="cat-grid" style="grid-template-columns:repeat(6,1fr)">' + emojiCells + '</div></div>' +
     '<button class="btn wide" data-action="add-category">' + ICON.plus + ' Добавить категорию</button>' +
     '<div class="modal-error" id="modal-error"></div>' +
-    '<div class="sheet-actions"><button class="btn primary" data-action="open-settings">Назад</button></div></div>';
+    '<div class="sheet-actions"><button class="btn primary" data-action="categories-back">Назад</button></div></div>';
 }
 
 function confirmSheet(m) {
@@ -430,27 +552,56 @@ var actions = {
     var t = findById(state.transactions, el.dataset.id);
     if (!t) return;
     ui.tx = {
-      editingId: t.id, kind: t.kind, amountText: limitDisplay(t.amount), note: t.note || "",
-      date: t.date, categoryId: t.categoryId, accountId: t.accountId
+      editingId: t.id, kind: t.kind, expr: limitDisplay(t.amount), note: t.note || "", noteOpen: false,
+      date: t.date, categoryId: t.categoryId, subcategory: t.subcategory || "",
+      accountId: t.accountId, accountTouched: false, repeat: false, screen: "amount", catSearch: "", error: "", tip: ""
     };
     openModal({ type: "tx" });
   },
-  "tx-kind": function (el) {
+  "kp": function (el) { keypadPress(el.dataset.key); },
+  "tx-open-category": function () { if (!ui.tx) return; ui.tx.screen = "category"; ui.tx.error = ""; renderModal(); },
+  "tx-back-to-amount": function () { if (!ui.tx) return; ui.tx.screen = "amount"; renderModal(); },
+  "pick-cat": function (el) {
     if (!ui.tx) return;
-    syncTxFromDom();
-    var kind = el.dataset.kind === "income" ? "income" : "expense";
-    if (ui.tx.kind !== kind) {
-      ui.tx.kind = kind;
-      var first = state.categories.filter(function (c) { return c.kind === kind; })[0];
-      ui.tx.categoryId = first ? first.id : "";
-    }
+    ui.tx.categoryId = el.dataset.id;
+    ui.tx.subcategory = el.dataset.sub || "";
+    ui.tx.screen = "amount";
+    ui.tx.error = "";
     renderModal();
   },
-  "tx-cat": function (el) {
+  "tx-open-account": function () { if (!ui.tx) return; ui.tx.screen = "account"; renderModal(); },
+  "pick-account": function (el) {
     if (!ui.tx) return;
-    syncTxFromDom();
-    ui.tx.categoryId = el.dataset.id;
+    ui.tx.accountId = el.dataset.id;
+    ui.tx.accountTouched = true;
+    ui.tx.screen = "amount";
     renderModal();
+  },
+  "tx-toggle-note": function () {
+    if (!ui.tx) return;
+    if (!ui.tx.noteOpen && !ui.tx.note) {
+      ui.tx.noteOpen = true;
+      renderModal();
+      setTimeout(function () { var el = document.getElementById("tx-note-input"); if (el) el.focus(); }, 40);
+    } else if (ui.tx.noteOpen) {
+      ui.tx.noteOpen = false;
+      renderModal();
+    } else {
+      ui.tx.noteOpen = true;
+      renderModal();
+      setTimeout(function () { var el = document.getElementById("tx-note-input"); if (el) el.focus(); }, 40);
+    }
+  },
+  "tx-toggle-repeat": function () { if (!ui.tx) return; ui.tx.repeat = !ui.tx.repeat; renderModal(); },
+  "tx-more": function () {
+    var d = ui.tx;
+    if (!d) return;
+    if (d.editingId) {
+      openModal({ type: "confirm", title: "Удалить операцию?", text: "Остаток на счёте будет пересчитан.", yes: "Удалить", action: deleteTx });
+    } else {
+      d.tip = "Совет: считайте прямо на клавиатуре — например 100+250, затем «Готово».";
+      renderModal();
+    }
   },
   "save-tx": saveTx,
   "ask-delete-tx": function () {
@@ -543,7 +694,20 @@ var actions = {
   "save-goal-money": saveGoalMoney,
 
   "open-settings": function () { openModal({ type: "settings" }); },
-  "open-categories": function () { ui.catDraft = { name: "", kind: "expense", emoji: "🛒" }; openModal({ type: "categories" }); },
+  "open-categories": function () {
+    ui.catReturnTx = !!(ui.modal && ui.modal.type === "tx");
+    ui.catDraft = { name: "", kind: "expense", emoji: "🛒" };
+    openModal({ type: "categories" });
+  },
+  "categories-back": function () {
+    if (ui.catReturnTx) {
+      ui.catReturnTx = false;
+      if (ui.tx) { ui.tx.screen = "category"; }
+      openModal({ type: "tx" });
+    } else {
+      openModal({ type: "settings" });
+    }
+  },
   "cat-emoji": function (el) {
     if (!ui.catDraft) return;
     var nameEl = document.getElementById("cat-name");
@@ -604,9 +768,14 @@ document.addEventListener("click", function (ev) {
 document.addEventListener("input", function (ev) {
   var t = ev.target;
   if (!t) return;
-  if (t.id === "tx-amount" && ui.tx) {
-    ui.tx.amountText = t.value;
-    updateTxCalc();
+  if (t.id === "tx-note-input" && ui.tx) {
+    ui.tx.note = t.value;
+    return;
+  }
+  if (t.id === "cat-search" && ui.tx) {
+    ui.tx.catSearch = t.value;
+    var pl = document.getElementById("pick-list");
+    if (pl) pl.innerHTML = pickListHtml();
     return;
   }
   if (t.id === "cat-name" && ui.catDraft) {
@@ -635,6 +804,11 @@ document.addEventListener("input", function (ev) {
 document.addEventListener("change", function (ev) {
   var t = ev.target;
   if (!t) return;
+  if (t.id === "tx-date" && ui.tx) {
+    ui.tx.date = t.value || FN.todayISO();
+    renderModal();
+    return;
+  }
   if (t.id === "set-currency") {
     state.settings.currency = t.value;
     FN.saveState();
