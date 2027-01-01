@@ -2,7 +2,7 @@
 var state = FN.state;
 var screen = "overview";
 var overviewMonth = FN.monthKey(FN.todayISO());
-var ui = { modal: null, tx: null, menu: null, catDraft: null, catReturnTx: false, pick: { sort: "freq", incomeFirst: true }, limitPeriod: "month", limitDraft: "", limitExpr: "", catId: null, catMonth: null, opsSearch: "", goalDraft: null };
+var ui = { modal: null, tx: null, menu: null, catDraft: null, catReturnTx: false, pick: { sort: "freq", incomeFirst: true }, limitPeriod: "month", limitDraft: "", limitExpr: "", catId: null, catMonth: null, opsSearch: "", opsPeriod: "month", opsFrom: "", opsTo: "", goalDraft: null };
 
 var INFO = {
   space: { title: "Личное", text: "Пространство «Личное» — ваш личный бюджет: операции, баланс, лимит трат и аналитика. Всё хранится только на этом устройстве." },
@@ -108,6 +108,7 @@ function renderModal() {
   if (m.type === "budget") { root.innerHTML = budgetScreenHtml(); return; }
   if (m.type === "goal") { root.innerHTML = goalScreenHtml(); return; }
   if (m.type === "sub") { root.innerHTML = '<div class="modal-backdrop">' + subSheet(m) + '</div>'; return; }
+  if (m.type === "opsrange") { root.innerHTML = '<div class="modal-backdrop">' + opsRangeSheet() + '</div>'; return; }
   var inner = "";
   if (m.type === "info") inner = infoSheet(m);
   else if (m.type === "confirm") inner = confirmSheet(m);
@@ -537,6 +538,17 @@ function budgetScreenHtml() {
   '</div>';
 }
 
+function opsRangeSheet() {
+  var today = FN.todayISO();
+  var from = ui.opsFrom || (FN.monthKey(today) + "-01");
+  var to = ui.opsTo || today;
+  return '<div class="sheet"><h2>Выбрать период</h2>' +
+    '<div class="field"><label for="ops-from">С</label><input id="ops-from" type="date" class="input" value="' + FN.esc(from) + '"></div>' +
+    '<div class="field"><label for="ops-to">По</label><input id="ops-to" type="date" class="input" value="' + FN.esc(to) + '"></div>' +
+    '<div class="modal-error" id="modal-error"></div>' +
+    '<div class="sheet-actions"><button class="btn" data-action="close-modal">Отмена</button><button class="btn primary" data-action="save-opsrange">Применить</button></div></div>';
+}
+
 function subSheet(m) {
   var c = FN.categoryById(m.catId);
   return '<div class="sheet"><h2>Новая подкатегория</h2>' +
@@ -673,6 +685,33 @@ var actions = {
     } else {
       closeModal();
     }
+  },
+  "ops-period": function (el) {
+    var p = el.dataset.period;
+    if (p === "range") {
+      if (!ui.opsFrom || !ui.opsTo) {
+        var today = FN.todayISO();
+        ui.opsFrom = FN.monthKey(today) + "-01";
+        ui.opsTo = today;
+      }
+      openModal({ type: "opsrange" });
+      return;
+    }
+    ui.opsPeriod = p === "week" ? "week" : "month";
+    render();
+  },
+  "open-opsrange": function () { openModal({ type: "opsrange" }); },
+  "save-opsrange": function () {
+    var fromEl = document.getElementById("ops-from");
+    var toEl = document.getElementById("ops-to");
+    var from = fromEl ? fromEl.value : "";
+    var to = toEl ? toEl.value : "";
+    if (!from || !to) return modalError("Выберите обе даты");
+    if (from > to) return modalError("Дата начала не может быть позже даты окончания");
+    ui.opsFrom = from;
+    ui.opsTo = to;
+    ui.opsPeriod = "range";
+    closeModal();
   },
   "open-sub-new": function (el) {
     if (!ui.tx) return;

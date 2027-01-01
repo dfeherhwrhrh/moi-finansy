@@ -581,10 +581,41 @@ function viewBudget() {
 
 /* ---------- 7. Операции (все) ---------- */
 
+function opsRangeInfo() {
+  var today = FN.todayISO();
+  var period = ui.opsPeriod === "week" ? "week" : (ui.opsPeriod === "range" ? "range" : "month");
+  var from, to, label;
+  if (period === "week") {
+    var td = FN.parseISODate(today);
+    var dow = (td.getDay() + 6) % 7;
+    var s = new Date(td.getFullYear(), td.getMonth(), td.getDate() - dow);
+    var e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+    from = FN.isoFromDate(s);
+    to = FN.isoFromDate(e);
+    var ms = FN.monthShort(FN.monthKey(from)).split(" ")[0];
+    var mse = FN.monthShort(FN.monthKey(to)).split(" ")[0];
+    label = (FN.monthKey(from) === FN.monthKey(to))
+      ? (FN.parseISODate(from).getDate() + " – " + FN.parseISODate(to).getDate() + " " + mse)
+      : (FN.parseISODate(from).getDate() + " " + ms + " – " + FN.parseISODate(to).getDate() + " " + mse);
+  } else if (period === "range") {
+    from = ui.opsFrom || (FN.monthKey(today) + "-01");
+    to = ui.opsTo || today;
+    if (from > to) { var tmp = from; from = to; to = tmp; }
+    label = FN.dateShort(from) + " – " + FN.dateShort(to);
+  } else {
+    var ym2 = FN.monthKey(today);
+    var parts = ym2.split("-");
+    from = ym2 + "-01";
+    to = ym2 + "-" + FN.pad2(FN.daysInMonthYM(ym2));
+    label = FN.monthLabel(ym2);
+  }
+  return { period: period, from: from, to: to, label: label };
+}
+
 function viewOperations() {
-  var ym = overviewMonth;
+  var info = opsRangeInfo();
   var q = String(ui.opsSearch || "").trim().toLowerCase();
-  var list = sortedTransactionsDesc(state.transactions.filter(function (t) { return FN.monthKey(t.date) === ym; }));
+  var list = sortedTransactionsDesc(state.transactions.filter(function (t) { return t.date >= info.from && t.date <= info.to; }));
   if (q) {
     list = list.filter(function (t) {
       var cat = FN.categoryById(t.categoryId);
@@ -593,9 +624,19 @@ function viewOperations() {
     });
   }
 
-  var body = '';
+  var body = '<div class="seg ops-seg">' +
+    '<button class="' + (info.period === "week" ? "active" : "") + '" data-action="ops-period" data-period="week">Неделя</button>' +
+    '<button class="' + (info.period === "month" ? "active" : "") + '" data-action="ops-period" data-period="month">Месяц</button>' +
+    '<button class="' + (info.period === "range" ? "active" : "") + '" data-action="ops-period" data-period="range">Период</button>' +
+    '</div>';
+  if (info.period === "range") {
+    body += '<button class="ops-range-btn" data-action="open-opsrange">' + ICON.calendar + '<span>' + FN.esc(info.label) + '</span><span class="chev">' + ICON.chev + '</span></button>';
+  } else {
+    body += '<div class="ops-range-info">' + ICON.calendar + '<span>' + FN.esc(info.label) + '</span></div>';
+  }
+
   if (!list.length) {
-    body += '<div class="empty" style="padding:28px 4px"><div class="t" style="font-size:17px">' + (q ? "Ничего не найдено" : "В этом месяце операций нет") + '</div>' +
+    body += '<div class="empty" style="padding:28px 4px"><div class="t" style="font-size:17px">' + (q ? "Ничего не найдено" : "За этот период операций нет") + '</div>' +
       '<div class="m">' + (q ? "Попробуйте изменить запрос." : "Нажмите «+», чтобы добавить расход или доход.") + '</div></div>';
   } else {
     var byDate = {}, dates = [];
@@ -620,7 +661,7 @@ function viewOperations() {
     '<div class="ops-search">' + ICON.search + '<input id="ops-search" autocomplete="off" placeholder="Поиск" value="' + FN.esc(ui.opsSearch || "") + '"></div>' +
     '<button class="fab inline-fab" data-action="quick-add" aria-label="Новая операция">+</button></div></div>';
 
-  var header = pageHeader("Операции", { left: "back", menu: true });
+  var header = pageHeader("Операции", { left: "back", menu: true, sub: info.label });
   return screenWrap(header, body, bottom);
 }
 
